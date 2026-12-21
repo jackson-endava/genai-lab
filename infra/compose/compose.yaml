@@ -1,0 +1,73 @@
+services:
+  postgres:
+    image: postgres:16.14-alpine
+    profiles: [core]
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-genai}
+      POSTGRES_USER: ${POSTGRES_USER:-genai}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the local .env file}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql --host=127.0.0.1
+          --username="$$POSTGRES_USER" --dbname="$$POSTGRES_DB"
+          --no-password --no-psqlrc --command='SELECT 1' >/dev/null
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 12
+
+  qdrant:
+    image: qdrant/qdrant:v1.16.3
+    profiles: [core]
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    healthcheck:
+      test:
+        - CMD
+        - bash
+        - -ec
+        - >-
+          exec 3<>/dev/tcp/127.0.0.1/6333;
+          printf 'GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3;
+          read -r status <&3;
+          [[ "$$status" == *' 200 '* ]]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 12
+
+  redis:
+    image: redis:7.4.8-alpine
+    profiles: [core]
+    command: [redis-server, --appendonly, "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: [CMD-SHELL, "redis-cli ping | grep -qx PONG"]
+      interval: 5s
+      timeout: 3s
+      start_period: 10s
+      retries: 12
+
+  otel-collector:
+    image: otel/opentelemetry-collector:0.120.0
+    profiles: [observability]
+    ports:
+      - "127.0.0.1:${OTLP_HTTP_PORT:-4318}:4318"
+    volumes:
+      - ./infra/config/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+
+volumes:
+  postgres_data:
+  qdrant_data:
+  redis_data:

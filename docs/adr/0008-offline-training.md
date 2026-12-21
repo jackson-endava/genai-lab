@@ -1,0 +1,17 @@
+# ADR 0008: Offline Fine-Tuning and Artifact Comparisons
+
+**Status:** Accepted in [Phase 08](../../phases/08-fine-tuning/README.md).
+
+**Context:** Learners need an actual classifier and adapter experiment without depending on model downloads, credentials, GPU availability, or the live serving stack.
+
+**Decision:** Separate training from serving in an optional native worker and virtualenv. Default to CPU, original CC0-1.0 fixtures, small Transformers models pretrained locally, and PEFT LoRA. The API accepts typed recipes and artifact IDs, never executable code or arbitrary paths.
+
+**Decision:** Keep bundled BERT, GPT-2, and ViT runs offline. Model Lab accepts public Hub IDs by default and offers a metadata/config compatibility check in the isolated training environment. Set `TRAINING_HF_DOWNLOADS=0` to disable access. Confirm the job before downloading bounded configuration, tokenizer, and safetensors files at the checked commit. No authentication, remote code, or GGUF imports. Queue, retry, and compare can start the worker on demand. Only the managed worker can be stopped from Model Lab when the queue is idle. Each job loads its own pinned base.
+
+**Decision:** Validate bounded text JSON or image ZIP uploads without extracting archives. Pin the dataset bytes, base profile, and hyperparameters at enqueue. Save typed progress with the shared trace store. Store model weights as safetensors in a staging directory; register a version only after weights can be reloaded and compared. Record checksums, library versions, and held-out cases. Re-comparison checks the stored digest and loads only the registered immutable files.
+
+**Decision:** Make verified approval the availability gate for locally trained causal text models. Expose a base-plus-adapter variant and an offline merged variant as distinct model IDs tied to the same artifact digest. Route both through the shared prompt, retrieval, policy, replay, cache, and evaluation paths, with an isolated CPU completion and no automatic fallback. Rename updates metadata only. Export verifies the digest and packages the base, separate adapter, or trained weights without changing registered files. Confirmed deletion guards against active use, removes only the version's weights, and preserves metadata and history.
+
+**Consequences:** Bundled experiments, saved-model reloads, and exports do not need a connection. Initial Hub downloads require network access and a compatible public checkpoint within size and parameter limits. Small learning comparisons are not production benchmarks. Neither registration nor approval changes the Ollama default or cache. Only causal text models generate replies, and invalid generated citations can still yield a labeled excerpt or abstention. Interrupted jobs remain inspectable and retry using pinned versions, without automatic promotion.
+
+**Apply this decision:** In [Model Lab](../workflows/model-and-training.md#training), use **Reload and compare** to examine an existing version before spending time on another training run. Download the matching base and adapter archives if you want to keep LoRA separate, or the trained archive for standalone weights. Approve an artifact and select its variant explicitly before serving it; the original training report stays tied to the same artifact ID.

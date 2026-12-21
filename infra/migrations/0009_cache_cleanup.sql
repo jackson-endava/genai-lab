@@ -1,0 +1,1 @@
+ALTER TABLE lab_cache_invalidations ADD COLUMN hidden_at timestamptz;

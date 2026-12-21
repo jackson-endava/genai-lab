@@ -1,0 +1,12 @@
+/AGENTS.md
+.env
+.env.*
+!.env.example
+.local/
+.venv/
+.venv-training/
+__pycache__/
+node_modules/
+dist/
+training/adapters/*
+!training/adapters/.gitkeep

@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "name": "aws-service-format",
+  "version": 1,
+  "kind": "adapter",
+  "license": "CC0-1.0",
+  "provenance": "Original synthetic formatting exercise, not an AWS recommendation or service catalog.",
+  "pretrain": [
+    {"prompt": "Name the managed model API", "target": "Reference : Bedrock is a SERVICE ."},
+    {"prompt": "Name the event function offering", "target": "Reference : Lambda is a SERVICE ."},
+    {"prompt": "Name the ML training offering", "target": "Reference : SageMaker is a SERVICE ."},
+    {"prompt": "Name the index and search offering", "target": "Reference : OpenSearch is a SERVICE ."},
+    {"prompt": "Summarize the record for Bedrock", "target": "Bedrock provides model inference ."},
+    {"prompt": "Summarize the record for Lambda", "target": "Lambda runs functions ."},
+    {"prompt": "Summarize the record for SageMaker", "target": "SageMaker supports ML training ."},
+    {"prompt": "Summarize the record for OpenSearch", "target": "OpenSearch retrieves indexed data ."},
+    {"prompt": "Give a description of Bedrock", "target": "Bedrock provides model inference ."},
+    {"prompt": "Give a description of Lambda", "target": "Lambda runs functions ."},
+    {"prompt": "Give a description of SageMaker", "target": "SageMaker supports ML training ."},
+    {"prompt": "Give a description of OpenSearch", "target": "OpenSearch retrieves indexed data ."},
+    {"prompt": "Explain a sample tag format", "target": "Use a tag to label an AWS service ."},
+    {"prompt": "What is in the example service catalog?", "target": "It has service labels and records ."}
+  ],
+  "train": [
+    {"prompt": "Format the Bedrock service record", "target": "SERVICE : Bedrock"},
+    {"prompt": "Format the Lambda service record", "target": "SERVICE : Lambda"},
+    {"prompt": "Format the SageMaker service record", "target": "SERVICE : SageMaker"},
+    {"prompt": "Format the OpenSearch service record", "target": "SERVICE : OpenSearch"},
+    {"prompt": "Tag Bedrock in the catalog", "target": "SERVICE : Bedrock"},
+    {"prompt": "Tag Lambda in the catalog", "target": "SERVICE : Lambda"},
+    {"prompt": "Tag SageMaker in the catalog", "target": "SERVICE : SageMaker"},
+    {"prompt": "Tag OpenSearch in the catalog", "target": "SERVICE : OpenSearch"},
+    {"prompt": "Label the AWS service Bedrock", "target": "SERVICE : Bedrock"},
+    {"prompt": "Label the AWS service Lambda", "target": "SERVICE : Lambda"},
+    {"prompt": "Label the AWS service SageMaker", "target": "SERVICE : SageMaker"},
+    {"prompt": "Label the AWS service OpenSearch", "target": "SERVICE : OpenSearch"},
+    {"prompt": "Give a service tag for Bedrock", "target": "SERVICE : Bedrock"},
+    {"prompt": "Give a service tag for Lambda", "target": "SERVICE : Lambda"},
+    {"prompt": "Give a service tag for SageMaker", "target": "SERVICE : SageMaker"},
+    {"prompt": "Give a service tag for OpenSearch", "target": "SERVICE : OpenSearch"}
+  ],
+  "validation": [
+    {"prompt": "Show the Bedrock tag in the catalog", "target": "SERVICE : Bedrock"},
+    {"prompt": "Format the AWS service Lambda", "target": "SERVICE : Lambda"},
+    {"prompt": "Give the tag for SageMaker", "target": "SERVICE : SageMaker"},
+    {"prompt": "Label OpenSearch in the service catalog", "target": "SERVICE : OpenSearch"}
+  ]
+}

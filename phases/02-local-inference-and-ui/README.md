@@ -1,0 +1,53 @@
+# Phase 02: Local Inference and UI
+
+**Goal:** Send a real model request, watch the reply stream, and inspect its persisted execution trace. **Status:** Verified with local Ollama; see [implementation evidence](../../IMPLEMENTATION_STATUS.md).
+
+## Install and Configure
+
+Complete [Phase 01](../01-local-infrastructure/README.md) first. Run the commands below from the project root (the directory with the [Makefile](../../Makefile)). Activate your Linux Node.js version in each terminal if you use a version manager.
+
+1. Run `make bootstrap` if the **root `.env`** does not exist. Keep the existing `POSTGRES_PASSWORD`. Use the [template](../../.env.example) as a reference; don't edit it for your machine or commit `.env`.
+2. With Ollama running, use `ollama list` and choose an installed tag. Edit the root `.env` before starting the API. For example, if the Phase 01 starter is installed:
+
+	```dotenv
+	MODEL_PROVIDER=auto
+	LOCAL_MODEL_BASE_URL=http://localhost:11434
+	LOCAL_MODEL_NAME=qwen2.5:0.5b
+	```
+
+	Leave `MODEL_API_*` blank for local use. To opt in to an OpenAI-compatible provider, set `MODEL_PROVIDER=api` and fill `MODEL_API_BASE_URL` (include the API prefix, typically `/v1`), `MODEL_API_NAME`, and `MODEL_API_KEY`. In `auto`, complete local settings take priority; an unavailable selected provider is reported without fallback. Restart the API after changing `.env`.
+3. Run `make install-api install-web`. This creates the Python `.venv` and installs the pinned Python and npm dependencies. Then run `make up migrate` to start Phase 01 services and apply the [PostgreSQL trace migration](../../infra/migrations/0001_chat_traces.sql). It is safe to rerun `make migrate`.
+
+## Run and Inspect
+
+1. In two terminals at the project root, run `make api` and `make web`, respectively. Open [Chat](http://127.0.0.1:5173/chat). The [Infrastructure view](http://127.0.0.1:5173/operations/infrastructure) reports readiness for the API, databases, and selected provider. See the [infrastructure workflow](../../docs/workflows/infrastructure.md) for what each check does.
+2. Open [Models](http://127.0.0.1:5173/models), choose the **Active chat model**, and optionally load it. Expect installed chat tags and their load state, placement, and quantization when Ollama reports them. In Chat, verify the displayed tag, optionally adjust temperature or max tokens, and send a short prompt. The provider stays fixed for the API process. See the [Models workflow](../../docs/workflows/model-and-training.md).
+3. While the reply streams, select **Request**, **Provider**, or **Generation** in **Graph** or **Table** to inspect its details. Running and succeeded nodes are green; pending nodes are red. Send a second prompt with **Table** selected: the previous durations, statuses, and details clear, and each stage updates from the new run. Use the run ID from **Request** or **Run configuration** to reopen the saved trace. Prompts and generated text are not persisted in the trace.
+4. Stop the API and web processes with `Ctrl+C`, then run `make down` to stop the stores and keep their volumes. This does not stop Ollama.
+
+## Controls and Results
+
+| Use | Why it matters | What to look for |
+| --- | --- | --- |
+| **Models** > **Active chat model** | Selects a generator for the workbench, not an embedding tag or a new provider. | Confirm the selected tag in Chat and in the saved **Provider** span. |
+| **Load** / **Unload** for Ollama | Warms the selected model or releases its runtime memory. Neither changes the configured default or deletes weights. | Refresh Models to see what Ollama reports. A later request can load an unloaded tag. |
+| **Temperature** / **Max tokens** | Adjusts sampling variability and the reply budget. Turn off cache reuse when comparing temperatures. | Compare the selected settings, token usage, and stop reason in **Generation**. |
+| **Use system prompt** | Uses the active version from Prompt Lab for Chat. Turn it off for a model-only turn without that template. | The prompt span identifies the rendered version when enabled. |
+| **Graph**, **Table**, and run ID | Show the same live stages or reopen saved metadata after the reply. | The trace keeps settings, IDs, and measured stages, not the conversation text. |
+
+## Local Verification and Notes
+
+- With the stack running locally, `curl -fsS http://127.0.0.1:8000/api/health` should return `"ready":true`. To see what the browser receives while an Ollama reply streams, call the API directly:
+
+	```bash
+	curl -fsSN http://127.0.0.1:8000/api/chat \
+		-H 'Content-Type: application/json' \
+		-d '{"messages":[{"role":"user","content":"Explain local inference in one sentence."}],"max_tokens":48}'
+	```
+
+	Look for `delta` events containing text and a `done` event with the run ID. From Chat, open that saved trace to see what the API recorded.
+- To see how the output budget affects a reply, set **Max tokens** to `16` and ask for a long story. If the provider reports that it hit a token limit, the **Generation** span will say so. That reason is saved with the span; providers that do not report a recognized finish reason leave it blank.
+- If a port is busy, use the same `API_PORT` for both Make targets and override `WEB_PORT` for the web process. If trace storage is unready, check PostgreSQL and rerun `make migrate`. If the model is missing, verify the exact tag with `ollama list` or check the API model settings. The Phase 01 CLI `make health` checks Ollama; the Phase 02 Infrastructure screen checks whichever provider is selected.
+- **Code and API:** [FastAPI routes](../../apps/api/main.py), [workbench](../../apps/web/src/workbench.tsx), [inference adapters](../../packages/inference/runtime.py), and [trace store](../../packages/observability/store.py). The API is documented at [OpenAPI UI](http://127.0.0.1:8000/docs); key endpoints are `GET /api/health`, `GET /api/models`, `POST /api/chat`, and `GET /api/runs/{run_id}/events`. See the [chat workflow](../../docs/workflows/chat-and-traces.md).
+
+**Limits:** Use model-only Chat for this exercise. [Phase 04](../04-advanced-rag/README.md) configures document retrieval. The optional API adapter has not been verified with a real remote account. **Next:** [Phase 03](../03-document-sync/README.md) reuses the app and trace storage contracts for document jobs.

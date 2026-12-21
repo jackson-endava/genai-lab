@@ -1,0 +1,78 @@
+# Phase 05: Prompt Lifecycle
+
+**Goal:** Version and try prompt templates without changing live chat until you explicitly promote one. **Status:** The [local lifecycle and rendering walkthrough](../../IMPLEMENTATION_STATUS.md) passed.
+
+## Set Up
+
+Complete [Phase 04](../04-advanced-rag/README.md). Keep your existing Ubuntu prerequisites, dependencies, and local Ollama tags. No new package, model, or cloud account is required. Run these commands from the project root (where the [Makefile](../../Makefile) is). Before starting the API and worker, check the project-root `.env` for the working Phase 04 settings. **Local trial** requires a local generator: an Ollama chat tag or, after [Phase 08](../08-fine-tuning/README.md), an approved causal model. The worker and API still need matching embedding settings for document trials.
+
+```bash
+make up migrate
+```
+
+The [migration](../../infra/migrations/0006_prompt_lifecycle.sql) seeds Chat and Document selection v1 without changing their existing behavior. Restart `make api` and `make web` in separate terminals. In manual worker mode, run `make worker` in a third terminal for document indexing. Check **Prompt registry** under [Infrastructure](http://127.0.0.1:5173/operations/infrastructure), then open [Prompt Lab](http://127.0.0.1:5173/prompt-lab).
+
+## Versions, Trials, and Decisions
+
+| Action | Use it to | Effect on live Chat |
+| --- | --- | --- |
+| **Save draft** | Record an editable idea as a version. Further changes are saved as another version. | None; no comparison is queued. |
+| **Save candidate** / **Submit candidate** | Put a version up for review. Check **Request evaluation** to queue the selected route's dataset comparison. | None until promotion. |
+| **Compare** | Preview both rendered templates and their diff with the same trial values. | None; it does not call the model. |
+| **Run both versions** | Send the same message to the selected model under each template. For documents, choose a **Trial document** to narrow scope. | None; these are pinned, unscored runs. |
+| **Approve**, then **Promote** | Review a candidate against the current active revision, then explicitly make it active. | Approval alone changes nothing. Promotion changes what the matching Chat prompt toggle uses. |
+| **Reject** / **Roll back** | Close an unaccepted candidate or restore a previously active version. | Reject leaves live Chat alone. Rollback restores the prior version for new requests. |
+
+Choose **Chat** to edit System guidance or **Document selection** to edit the optional RAG/User guidance. In document Chat, the active System prompt remains required; the built-in evidence and citation rules are independent of the Document template.
+
+## Local Walkthrough
+
+1. Pick **Chat** or **Document selection** in [Prompt Lab](http://127.0.0.1:5173/prompt-lab). In **Edit new version**, click **Load AWS example** or paste the template and schema below. The example fills the editor without saving or activating anything. Owner and change note are required; leave model tags blank to use any selected model.
+2. Click **Save candidate**, or **Save draft** followed by **Submit candidate**. Saved versions and the rendered preview are read-only by design. Change the template or defaults in **Edit new version** and save again. **Trial values** only shows inputs for declared variables, so a version with `{}` in its schema has no values to change. Leave fields blank to use the saved defaults.
+3. Enter the example trial value and click **Compare**. Check the diff and rendered templates, then enter the trial message and click **Run both versions**. In the candidate's **Trace**, select **Render prompt** to see its version ID, `Pinned trial`, and rendered character count. Neither the trial nor the comparison changes the active version.
+4. To change the live prompt, **Approve**, then **Promote**. Chat uses the new version and its saved defaults when the corresponding **Use system prompt** or **Use document prompt** toggle is on. Chat has no version picker. To undo the promotion, select the previously active version in Prompt Lab and click **Roll back**. Confirm that a later Chat trace shows the restored version.
+5. In [Chat](http://127.0.0.1:5173/chat), turn on **Use documents** and **Use system prompt**, and turn off **Use document prompt**. Ask a question answered by an indexed source. Retrieval and citation checks still run; **Run configuration** shows the System version and no Document prompt for a newly generated answer. Turn off **Use system prompt** as well to see why document Chat cannot send without it.
+
+## AWS Expert System Role
+
+Select **Chat**. This example sets the System role for a model-only trial. The active Chat System version can also supply additional guidance to document Chat.
+
+```text
+You are an AWS expert. Answer the user's AWS question for a ${audience} audience. Use exact AWS service names, state any assumptions, and be concise.
+```
+
+**Variable schema (JSON)**
+
+```json
+{"audience":{"type":"text","default":"cloud beginner"}}
+```
+
+Use `AWS expert system prompt` for the change note. Try `new cloud architect` for **audience** and `When should I choose Amazon S3 instead of Amazon EFS?` as the **Trial message**. Compare the responses and confirm the candidate trace shows the system role.
+
+## AWS Documents User Role
+
+Select **Document selection**. Its template joins the question and retrieved excerpts in the user message. The app supplies the grounding instructions and source numbers separately. Upload and index an AWS document in [Knowledge Base](http://127.0.0.1:5173/knowledge-base), or select one that is already indexed. You do not need to paste the document text into the template.
+
+```text
+Use the uploaded AWS documents. Focus on ${focus}. For an affected-services question, list the service names exactly as written. Do not invent missing details.
+```
+
+**Variable schema (JSON)**
+
+```json
+{"focus":{"type":"text","default":"AWS service names and their roles"}}
+```
+
+Use `AWS document answer guidance` for the change note. Try `service names listed in the affected-services section` for **focus**, select your file under **Trial document**, and ask `What are the affected services?` if that file has such a list. For the [bundled study note](../../examples/bedrock-study-note.md), ask `How do Amazon Bedrock Knowledge Bases use a vector store?` instead. Look for an answer with a citation and open it to see the supporting passage. If the model cannot produce a supported answer, the app may show a labeled source excerpt or abstain.
+
+## Request Evaluation
+
+**Request evaluation** records the active baseline and candidate version IDs when you save or submit a candidate. Saving a draft does not record one. With [Phase 06](../06-evaluations/README.md) running, the worker consumes the request; follow **Evaluation** in **Lifecycle history** to see it. Uncheck the option to skip automatic evaluation. **Run both versions** is a separate manual trial. Neither action promotes the candidate.
+
+## Exit Checklist
+
+- [x] Typed rendering and comparison work on immutable versions; drafts, candidates, and trials do not change the active pointer.
+- [x] Local model runs record the exact version in live and reopened traces. Approval, promotion, rollback, and stale approval rejection were verified on disposable services.
+- [x] Candidate submission writes a durable evaluation request with both version IDs, unless opted out. No score or evaluation run is shown before it exists.
+
+**Code and API:** [Prompt registry](../../packages/prompts/), [registry routes](../../apps/api/prompts.py), and the [Prompt Lab workflow](../../docs/workflows/prompt-lab.md). **Limits:** Trials are manual model runs, not scored evaluations, and do not freeze the retrieval corpus between runs. **Next:** [Phase 06](../06-evaluations/README.md) implements the evaluation worker and results.
