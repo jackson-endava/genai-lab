@@ -38,7 +38,7 @@ const guides = { [CHAT]: 'chat-and-traces', [MODELS]: 'model-and-training', [KNO
 const DEFAULT_SAMPLING: Sampling = { temperature: 0.3, max_tokens: 256 };
 const serviceLabels: Record<string, string> = {
   api: 'FastAPI', postgres: 'PostgreSQL', qdrant: 'Qdrant', redis: 'Redis', model: 'Model provider',
-  embeddings: 'Local embeddings', reranker: 'CPU reranker', prompts: 'Prompt registry', evaluations: 'Evaluation registry', policies: 'Policy registry',
+  embeddings: 'Local embeddings', reranker: 'Local reranker', prompts: 'Prompt registry', evaluations: 'Evaluation registry', policies: 'Policy registry',
 };
 
 function currentPath(): keyof typeof guides {

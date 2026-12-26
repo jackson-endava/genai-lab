@@ -47,7 +47,7 @@ from packages.prompts.contracts import PromptError
 from packages.prompts.store import PromptStore
 from packages.retrieval.contracts import RerankerInfo
 from packages.retrieval.runtime import RetrievalRuntime
-from packages.retrieval.search import LocalReranker, SearchService
+from packages.retrieval.search import SearchService, configured_reranker
 from packages.retrieval.store import IndexStore
 from packages.training.contracts import TrainingError
 from packages.training.runtime import TrainingRuntime
@@ -114,7 +114,7 @@ class Services:
         self.documents = None
         self.retrieval = None
         self.embedding_name = (settings.get("EMBEDDING_MODEL_NAME") or "").strip()
-        self.reranker = LocalReranker(settings)
+        self.reranker = configured_reranker(settings)
         self.retrieval_error = ""
         self.store_error = ""
         self.model_error = ""
@@ -240,7 +240,7 @@ class Services:
     async def reranker_check(self) -> Check:
         try:
             await asyncio.to_thread(self.reranker.check)
-            return Check(name="reranker", ready=True, detail="Configured CPU reranker is cached locally")
+            return Check(name="reranker", ready=True, detail="Configured local reranker is available")
         except DocumentError as error:
             return Check(name="reranker", ready=False, detail=str(error))
 
@@ -382,7 +382,7 @@ def create_app(environment: Mapping[str, str] | None = None) -> FastAPI:
         ]
         if services.embedding_name:
             probes.append(services.embeddings())
-        if services.reranker.name:
+        if services.reranker.configured:
             probes.append(services.reranker_check())
         checks = [Check(name="api", ready=True, detail="API responding"), *await asyncio.gather(*probes)]
         ready = all(check.ready for check in checks)

@@ -29,7 +29,9 @@ make up migrate
 
 `all-minilm:22m` is about 45 MB and produces 384-dimensional embeddings. On [Models](http://127.0.0.1:5173/models) it appears under **Embedding models**, not **Chat models**. `make fetch-reranker` downloads the MiniLM-L-6-v2 ONNX weights (about 80 MB) and tokenizer files once, without an account. Models lists compatible cached rerankers; load one to select it for live requests, or let a reranked search load the configured default on CPU. The [Models workflow](../../docs/workflows/model-and-training.md) shows how to list and explicitly provision alternatives. Inference uses only local weights. Leave `RERANKER_MODEL_NAME` blank and do not load a reranker in Models to use RRF only, or switch off **Rerank** for a single comparison. Leave `EMBEDDING_MODEL_NAME` blank to keep Phase 03 parse-only behavior.
 
-Stop any previous API and worker for this database, then run `make api` and `make web` in separate terminals. The API starts a worker for saved indexing jobs. Use `make worker` in manual mode or to watch the inbox continuously; it must use the same embedding settings and artifact paths as the API. Open [Retrieval Lab](http://127.0.0.1:5173/retrieval-lab). Verify **Local embeddings** and **CPU reranker** under Infrastructure, or run `curl -fsS http://127.0.0.1:8000/api/health`.
+**Optional GGUF scorer:** For an Ollama registry tag such as `qllama/bge-reranker-v2-m3:q8_0`, follow [Use a Local Rerank Server](../../docs/workflows/retrieval-lab.md#use-a-local-rerank-server). This replaces the optional FastEmbed scorer, not the Ollama embedding or chat model. Leave `RERANKER_API_BASE_URL` and `RERANKER_MODEL_REVISION` blank when using FastEmbed or RRF alone.
+
+Stop any previous API and worker for this database, then run `make api` and `make web` in separate terminals. The API starts a worker for saved indexing jobs. Use `make worker` in manual mode or to watch the inbox continuously; keep embedding, reranker, and artifact settings the same as the API. Open [Retrieval Lab](http://127.0.0.1:5173/retrieval-lab). Verify **Local embeddings** and, if configured, **Local reranker** under Infrastructure, or run `curl -fsS http://127.0.0.1:8000/api/health`.
 
 ## What the Retrieval Controls Do
 
@@ -67,8 +69,8 @@ Use a disposable source for the replacement and deletion exercise.
 
 ## Coding
 
-**Tools used:** Ollama embeddings, Qdrant, PostgreSQL, Python implementations of BM25 and reciprocal rank fusion (RRF), and FastEmbed with ONNX Runtime for optional CPU reranking.
+**Tools used:** Ollama embeddings, Qdrant, PostgreSQL, Python BM25 and reciprocal rank fusion (RRF), and either FastEmbed/ONNX Runtime or a compatible loopback HTTP service for optional reranking.
 
 - **Build indexes:** [Chunking](../../packages/retrieval/chunking.py) produces fixed, semantic, and parent-child layouts with source offsets. The [index builder](../../packages/retrieval/index.py) embeds the chunks, stages their vectors, and verifies counts in Qdrant before the document worker activates the version.
-- **Rank evidence:** The [search service](../../packages/retrieval/search.py) selects compatible active indexes, calls the [BM25 and RRF functions](../../packages/retrieval/ranking.py) to combine lexical and vector results, and optionally reranks the shortlist or expands parent chunks.
+- **Rank evidence:** The [search service](../../packages/retrieval/search.py) selects compatible active indexes, calls the [BM25 and RRF functions](../../packages/retrieval/ranking.py) to combine lexical and vector results, and optionally reranks the shortlist or expands parent chunks. The [HTTP reranker](../../packages/retrieval/reranker_http.py) checks the server's model ID and maps scores back to the original passage indexes.
 - **Use and inspect evidence:** [Grounding](../../packages/retrieval/grounding.py) builds a bounded evidence prompt and validates the model's answer against the supplied citation options. The [retrieval API](../../apps/api/retrieval.py) and [Retrieval Lab](../../apps/web/src/retrieval.tsx) expose search comparisons without generating an answer.

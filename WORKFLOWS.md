@@ -7,7 +7,7 @@ Use the [README quick start](README.md#quick-start) to launch the lab, then use 
 | [Infrastructure](docs/workflows/infrastructure.md) | 01 | Check prerequisites, provision, start, validate service/model health |
 | [Chat and Traces](docs/workflows/chat-and-traces.md) | 02 | Select a generator, stream a model-only reply, and inspect the saved trace; later phase guides explain additional Chat controls |
 | [Knowledge Base](docs/workflows/knowledge-base.md) | 03 | Queue uploads, syncs, and deletes; process saved jobs on demand or watch the inbox with a standalone worker |
-| [Retrieval Lab](docs/workflows/retrieval-lab.md) | 04 | Filter active versions, compare dense/BM25/RRF and CPU reranking, inspect chunks and parent evidence |
+| [Retrieval Lab](docs/workflows/retrieval-lab.md) | 04 | Filter active versions, compare dense/BM25/RRF with FastEmbed or server-backed reranking, and inspect chunks and parent evidence |
 | [Prompt Lab](docs/workflows/prompt-lab.md) | 05 | Save versions, diff and preview, run local chat or document-scoped trials, approve, promote or roll back; record comparison requests |
 | [Evaluation Studio](docs/workflows/evaluations.md) | 06 | Version datasets, compare System and RAG/User prompts with the selected model, inspect scores, retry, and export |
 | [Cache Lab](docs/workflows/cache-lab.md) | 07 | Warm eligible answers, inspect hits in Chat and Traces, and compare scope, expiry, invalidation, and audit results |

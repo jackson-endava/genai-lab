@@ -42,6 +42,7 @@ class ModelIdentity(BaseModel):
 
 class RerankerInfo(BaseModel):
     name: str
+    backend: Literal["fastembed", "http"] = "fastembed"
     available: bool
     enabled: bool
     loaded: bool

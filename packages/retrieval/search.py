@@ -10,6 +10,7 @@ from packages.core.settings import ROOT
 from packages.documents.files import DocumentError
 from packages.retrieval.contracts import Candidate, Comparison, EmbeddingInventory, RerankerInfo, SearchOptions, SearchResult, StoredIndex
 from packages.retrieval.ranking import bm25, fuse
+from packages.retrieval.reranker_http import HttpReranker
 from packages.retrieval.runtime import RetrievalRuntime, collection_for
 from packages.retrieval.store import IndexStore
 
@@ -42,12 +43,16 @@ class LocalReranker:
         self.revision = None
         self.lock = Lock()
 
+    @property
+    def configured(self) -> bool:
+        return bool(self.name)
+
     def snapshot(self, name: str) -> Path:
         if not name:
             raise DocumentError("reranker_configuration", "Set RERANKER_MODEL_NAME to enable local reranking.", 503)
         model = supported_rerankers().get(name)
         if model is None:
-            raise DocumentError("unknown_reranker", "Choose a reranker supported by the installed FastEmbed runtime.", 422)
+            raise DocumentError("unknown_reranker", "FastEmbed does not support this model name. Choose a cached FastEmbed reranker in Models, or configure RERANKER_API_BASE_URL and RERANKER_MODEL_REVISION for a compatible local rerank server.", 422)
         try:
             from huggingface_hub import snapshot_download
         except ImportError:
@@ -125,12 +130,21 @@ class LocalReranker:
         return scores, revision
 
 
+Reranker = LocalReranker | HttpReranker
+
+
+def configured_reranker(environment: Mapping[str, str]) -> Reranker:
+    if any((environment.get(key) or "").strip() for key in ("RERANKER_API_BASE_URL", "RERANKER_MODEL_REVISION")):
+        return HttpReranker(environment)
+    return LocalReranker(environment)
+
+
 def ranked(ranking: list[tuple[UUID, float]]) -> dict[UUID, tuple[int, float]]:
     return {chunk_id: (rank, score) for rank, (chunk_id, score) in enumerate(ranking, 1)}
 
 
 class SearchService:
-    def __init__(self, runtime: RetrievalRuntime, store: IndexStore, reranker: LocalReranker):
+    def __init__(self, runtime: RetrievalRuntime, store: IndexStore, reranker: Reranker):
         self.runtime = runtime
         self.store = store
         self.reranker = reranker
@@ -163,7 +177,7 @@ class SearchService:
         model = await self.runtime.identify()
         reranker_name = self.reranker.name if options.rerank else None
         if options.rerank and not reranker_name:
-            raise DocumentError("reranker_configuration", "Load a cached reranker in Models or set RERANKER_MODEL_NAME.", 503)
+            raise DocumentError("reranker_configuration", "Load a cached reranker in Models or configure a local reranker in .env.", 503)
         indexes = await self.store.active(options, model)
         timings = {}
         result = SearchResult(config=options, embedding=model, dimension=None,

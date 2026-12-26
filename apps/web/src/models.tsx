@@ -145,15 +145,16 @@ export function Models({ chat, selected, modelError, onSelect, onRefresh }: {
         <OllamaModels role="embedding" group={inventory.embedding} {...actions} />
       </>}
       {reranker && <section className="surface model-role" aria-label="Reranker models">
-        <div className="panel-heading"><h2><ListOrdered size={17} /> Reranker models</h2><span className="quiet">Offline CPU</span></div>
+        <div className="panel-heading"><h2><ListOrdered size={17} /> Reranker models</h2>
+          <span className="quiet">{reranker.backend === 'http' ? 'Local server' : 'FastEmbed / CPU'}</span></div>
         {rerankers.length ? <ul className="service-list model-list">{rerankers.map(entry => <li key={entry.name}>
           <div className="model-entry"><strong>{entry.name}</strong><p className="quiet model-details">
-            <span>{entry.loaded ? 'Loaded' : 'Cached'}</span>
+            <span>{entry.backend === 'http' ? 'Managed by rerank server' : entry.loaded ? 'Loaded' : 'Cached'}</span>
             {entry.enabled && <span>Selected for live retrieval</span>}
-            {entry.revision && <span title={entry.revision}>Revision {entry.revision.slice(0, 8)}</span>}
+            {entry.revision && <span title={entry.revision}>Revision {entry.revision.split(':').at(-1)?.slice(0, 8)}</span>}
           </p></div>
-          <ModelAction change={{ role: 'reranker', name: entry.name, loaded: entry.loaded }} {...actions} />
-        </li>)}</ul> : <p className="quiet padded">No compatible reranker snapshots in the local cache.</p>}
+          {entry.backend !== 'http' && <ModelAction change={{ role: 'reranker', name: entry.name, loaded: entry.loaded }} {...actions} />}
+        </li>)}</ul> : <p className="quiet padded">{reranker.backend === 'http' ? 'No configured model listed by the local rerank server.' : 'No compatible reranker snapshots in the local cache.'}</p>}
         {reranker.error && (reranker.enabled || !rerankers.length) && <ModelIssue message={reranker.error} />}
       </section>}
     </div>

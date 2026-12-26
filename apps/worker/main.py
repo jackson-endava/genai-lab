@@ -15,7 +15,7 @@ from packages.inference.config import select_provider
 from packages.inference.runtime import ModelRuntime
 from packages.observability.store import TraceStore
 from packages.retrieval.runtime import RetrievalRuntime
-from packages.retrieval.search import LocalReranker, SearchService
+from packages.retrieval.search import SearchService, configured_reranker
 from packages.retrieval.store import IndexStore
 from packages.training.runtime import TrainingRuntime
 from packages.training.store import TrainingStore
@@ -38,7 +38,7 @@ async def serve(environment: dict[str, str], files: DocumentFiles, traces: Trace
         await control.execute("SELECT 1 FROM lab_document_jobs LIMIT 1")
         await control.execute("SELECT 1 FROM lab_evaluation_runs LIMIT 0")
         retrieval = RetrievalRuntime(environment)
-        search = SearchService(retrieval, IndexStore(traces, files), LocalReranker(environment))
+        search = SearchService(retrieval, IndexStore(traces, files), configured_reranker(environment))
         runtime = None
         evaluation_chat = None
         reason = ""
