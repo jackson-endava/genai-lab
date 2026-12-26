@@ -14,7 +14,7 @@ make up migrate
 
 Restart `make api` and `make web` in separate terminals. The API starts the shared worker on demand unless `WORKFLOW_WORKER_MODE=manual` is set or an existing `make worker` holds the lease. The [fixture migration](../../infra/migrations/0015_current_learning_fixtures.sql) seeds the bundled Chat and RAG defaults on a clean setup. On upgrade it replaces old bundled versions and removes their comparison reports; user-created datasets, custom defaults, and prompt versions remain. The [defaults migration](../../infra/migrations/0010_evaluation_defaults.sql) pins the selected version to each new evaluation request.
 
-In **Evaluation Studio > Runs**, check the worker status. New comparisons start with the compatible model selected in Models or the configured default. You can choose an installed Ollama generator, either approved causal variant from [Phase 08](../08-fine-tuning/README.md), or **Worker default**. Jobs and pair checkpoints survive worker interruptions. In manual mode, start `make worker` with the same project settings. The run views retry after a temporary API error without requiring a manual refresh.
+In **Evaluation Studio > Runs**, check the worker status. New comparisons start with the compatible model selected in Models or the configured default. For this exercise, choose an installed Ollama generator or **Worker default**. Jobs and pair checkpoints survive worker interruptions. In manual mode, start `make worker` with the same project settings. The run views retry after a temporary API error without requiring a manual refresh.
 
 ## Choose How to Compare
 
@@ -36,7 +36,11 @@ In **Evaluation Studio > Runs**, check the worker status. New comparisons start 
 5. To register your own labels, open **Datasets**, upload a cases JSON file, and review **JSON preview**. **Download sample JSON** gives you an editable file; **Load sample cases** previews it directly. The same custom name creates a new version. New document datasets default to **All indexed documents**; select one indexed document to save a narrower scope. Use **Set as Chat default** or **Set as RAG default** on the desired version. Prompt Lab displays that choice, and new evaluation requests pin it without changing older requests.
 6. In **Runs > New comparison**, choose a dataset version. Chat compares two **System** versions. Document selection compares **RAG/User** versions and optionally adds a saved **System** version to either arm without replacing the built-in grounding rules. You can compare just the System prompts by keeping the RAG/User versions the same. **Evaluation document scope** starts at **All indexed documents** for manual comparisons; pick one document to narrow it. Automatic comparisons use the selected default dataset's saved scope. Repeats per case (1-3) show observed variation. Private document replies are scored but not persisted or exported as text.
 
-### Case File Format
+## Use in Chat and Traces
+
+Open a case result and follow its **Chat trace** to inspect the model, prompt version, and generation stage for that evaluation arm. For a document case, compare the trace with **Shared retrieval evidence** in Evaluation Studio. **Review prompt** returns to Prompt Lab; a passing comparison does not change live Chat. After you explicitly approve and promote a candidate, ask a new question in Chat using that prompt role and confirm its version in the trace.
+
+## Case File Format
 
 Choose **Chat / System** or **Document selection / RAG** before clicking **Load sample cases** or **Download sample JSON**. Loading the sample fills the dataset name and description when blank. For your own file, upload a `.json` file containing a nonempty top-level array of case objects, not a dataset wrapper. Enter the dataset name, description, and route in the form. There is no application cap on case count or file size. All cases in one file must use the same route; a Document file can mix cited and abstention cases.
 
@@ -108,6 +112,16 @@ Choose **Chat / System** or **Document selection / RAG** before clicking **Load 
 - [x] A missing fixture can be fixed and retried. Retry does not silently replace a frozen index that has changed.
 - [x] New requests pin the selected route default. Manual comparisons used both all-document and one-document scopes and recorded the chosen System versions.
 
-**Limits:** These are rule-based checks and lexical reference overlap, not semantic or judge scores. Check citations and answers before promoting. Wall times include runtime and storage overhead and can differ with model warm-up. Policy, cache, and adapter comparisons are separate workflows. **Next:** [Phase 07](../07-semantic-cache/README.md) evaluates response reuse.
+**Limits:** These are rule-based checks and lexical reference overlap, not semantic or judge scores. Check citations and answers before promoting. Wall times include runtime and storage overhead and can differ with model warm-up.
 
 **Code and API:** Use `GET /api/evaluations/datasets` to inspect versions, `POST /api/evaluations/runs` to submit a manual comparison, and `GET /api/evaluations/runs/{id}` to read paired results. See [Evaluation Studio workflow](../../docs/workflows/evaluations.md), [API routes](../../apps/api/evaluations.py), [evaluation runner](../../packages/evaluation/), and [worker](../../apps/worker/).
+
+**Next:** [Phase 07](../07-semantic-cache/README.md) measures reuse of eligible Chat answers. Evaluation runs remain separate: they generate both arms and do not read or seed the answer cache.
+
+## Coding
+
+**Tools used:** Python and Pydantic, PostgreSQL, the existing local inference and retrieval services, and React/TypeScript. Reports can be exported as JSON or CSV.
+
+- **Queue and pin:** The [evaluation store](../../packages/evaluation/store.py) registers dataset versions and queues manual runs or converts saved prompt comparison requests into jobs. It records run inputs and saves completed case pairs as checkpoints.
+- **Run both arms:** The [evaluation worker](../../packages/evaluation/worker.py) resolves the pinned model, prompts, and policy before scoring. Each RAG pair shares one retrieval result. [Scoring](../../packages/evaluation/scoring.py) checks labeled outcomes, phrases, and sources rather than calling another model to judge the answer.
+- **Review results:** The [evaluation API](../../apps/api/evaluations.py) publishes run details and exports for [Evaluation Studio](../../apps/web/src/evaluations.tsx). Review and export do not promote a prompt.

@@ -21,7 +21,7 @@ Relative paths start at the project root. Use separate directories for the inbox
 1. Run `make install-api` to install the pinned PyMuPDF parser, then `make up migrate` to start the stores and apply the [document migration](../../infra/migrations/0002_document_sync.sql). Rerunning the migration is safe. Run `make install-web` if the web dependencies aren't installed.
 2. Run `make api` and `make web` in separate terminals, then open [Knowledge Base](http://127.0.0.1:5173/knowledge-base). The API starts a short-lived worker when saved jobs are pending and no worker holds the database lease. Run `make worker` in a third terminal for continuous inbox watching. Set `WORKFLOW_WORKER_MODE=manual` in the root `.env` before starting the API if only the standalone worker should pick up jobs. If you override `API_PORT`, use the same value for `make api` and `make web`.
 
-After a temporary PostgreSQL disconnect, the worker retries with backoff and reacquires its database lock. If it exits, the API can start another worker to resume saved document jobs unless manual mode is configured. If no worker can start, check `make health`, `make migrate`, and the API or standalone worker terminal. Missing models or evidence produce a saved outcome once the worker claims the job; retry after fixing the reported problem.
+After a temporary PostgreSQL disconnect, the worker retries with backoff and reacquires its database lock. If it exits, the API can start another worker to resume saved document jobs unless manual mode is configured. If no worker can start, check `make health`, `make migrate`, and the API or standalone worker terminal. A failed job records where processing stopped; retry after correcting the reported problem.
 
 ## Choose a Source Action
 
@@ -55,4 +55,14 @@ After a temporary PostgreSQL disconnect, the worker retries with backoff and rea
 
 **API and code:** `POST /api/documents/upload` queues bytes, `POST /api/documents/sync` queues a scan, and `GET /api/documents/sync-runs/{run_id}/events` follows job progress. For exact request fields and idempotency requirements, see [Knowledge Base workflow](../../docs/workflows/knowledge-base.md) and [OpenAPI UI](http://127.0.0.1:8000/docs). Owners: [API routes](../../apps/api/documents.py), [worker](../../packages/documents/worker.py), and [web view](../../apps/web/src/knowledge.tsx). See the [storage and job decision](../../docs/adr/0002-document-jobs-local-artifacts.md) for rollback and history.
 
-**Limits:** Up to 10 MiB per file, 200 pages per PDF, one million extracted characters, and 256 direct entries in the inbox. No recursive scans, symlink reads, or OCR. Without embedding configuration, this exercise only parses files. [Phase 04](../04-advanced-rag/README.md) builds a retrieval index from parsed sources.
+**Limits:** Up to 10 MiB per file, 200 pages per PDF, one million extracted characters, and 256 direct entries in the inbox. No recursive scans, symlink reads, or OCR. This phase parses and versions files without an embedding model.
+
+**Next:** [Phase 04](../04-advanced-rag/README.md) can index these same active document versions without another upload. A parsed document is not yet searchable in Chat; build its index before using it as evidence.
+
+## Coding
+
+**Tools used:** FastAPI, PostgreSQL and psycopg, PyMuPDF, SHA-256, the local filesystem, and React/TypeScript.
+
+- **Queue a change:** The [document API](../../apps/api/documents.py) accepts uploads and source actions. The [document store](../../packages/documents/store.py) uses the [document schema](../../infra/migrations/0002_document_sync.sql) to deduplicate submissions by idempotency key and track versions and their jobs.
+- **Process and activate:** The [document worker](../../packages/documents/worker.py) claims jobs and reconciles the inbox. [File handling and parsing](../../packages/documents/files.py) bound reads, extract text, and store artifacts by content hash. Unchanged content skips parsing, and failed processing leaves the prior version active.
+- **Inspect the result:** The [Knowledge Base view](../../apps/web/src/knowledge.tsx) follows job events and links each source to its saved versions and artifacts.

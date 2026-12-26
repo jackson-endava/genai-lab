@@ -37,6 +37,10 @@ To practice alongside an existing lab, use a separate Compose project and unused
 | **Infrastructure** | Diagnose database, model, and worker readiness before retrying. | Measurements are scoped to the API process where reported; missing metrics are not zero. |
 | **Reset lab data** | Start over on a disposable lab after saving anything you need. | Requires explicit confirmation and idle workers. It clears managed lab data, not the inbox originals or installed Ollama weights. |
 
+## Use in Chat and Traces
+
+Start with a fresh, governed Chat request with **Use cache** off. Follow the **Run ID** link in the saved trace to [Operations](http://127.0.0.1:5173/operations). Use Chat's trace for the stages of this one answer; use Operations to follow the linked document version, cache invalidation, evaluation, or replay. After a replay, compare the source and replay runs by their recorded IDs and spans. Exports contain measurements and lineage, not your conversation.
+
 ## Final Integration Gate
 
 1. Upload the unmodified [Bedrock Cache Lab fixture](../../examples/cache-bedrock-activities.md) and follow the [Phase 07 walkthrough](../07-semantic-cache/README.md#local-walkthrough). Ask a question with the document selected, reranking and parent expansion enabled, and cache off first. Leave **Use governance** and **Use system prompt** on for a replayable Chat run. Replay keeps the Document prompt off when it was not used. Follow the run to Operations. Inspect the policy, retrieval ranks, parent IDs, prompt and model versions, output checks, and citation offsets.
@@ -54,3 +58,11 @@ To practice alongside an existing lab, use a separate Compose project and unused
 **API:** `GET /api/operations/runs` lists related history, `GET /api/operations/runs/{run_id}` opens one workflow, and `GET /api/operations/runs/{run_id}/otlp` exports its recorded spans. Start a confirmed Chat replay with `POST /api/runs/{run_id}/replay`. See [Operations](../../docs/workflows/operations.md) for scope and failure handling.
 
 **Scope:** Verification used real local services and HTTP calls on fresh volumes. It did not include a browser click-through or running the optional collector. On a disposable lab, the [Operations reset](../../docs/workflows/operations.md#reset-lab-data) can clear the results after verification and restore bundled defaults. **Next:** Use the [workflow index](../../WORKFLOWS.md) to run your own experiments.
+
+## Coding
+
+**Tools used:** PostgreSQL for workflow lineage, FastAPI and React/TypeScript for Operations, Python process resource counters, and OpenTelemetry Protocol (OTLP) JSON export.
+
+- **Connect workflows:** The [cache lineage migration](../../infra/migrations/0016_cache_workflow_lineage.sql) links document changes to their cache invalidations. The [Operations service](../../packages/observability/operations.py) reads related runs by stored IDs and projects allowlisted fields and measured spans for [the Operations view](../../apps/web/src/operations.tsx) and its exports.
+- **Replay without substituting inputs:** The [replay schema](../../infra/migrations/0017_chat_replay.sql) supports verifying re-entered input without storing the original conversation. The [Chat replay implementation](../../packages/inference/chat.py) uses the pinned configuration and evidence checks, bypasses cache reuse, and records the new run against its source.
+- **Measure readiness:** The [worker entry point](../../apps/worker/main.py) records a heartbeat while it holds the database lease; Operations reports that alongside API process counters. The optional [collector configuration](../../infra/config/otel-collector.yaml) receives exported spans and is not required for local history.

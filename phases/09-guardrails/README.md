@@ -31,8 +31,12 @@ Choose an input or output stage and an action. **Allow** and **Log** permit deli
 1. Optional: In [Cache Lab](http://127.0.0.1:5173/cache-lab), leave the document unset and use **Ask with cache** for `What is Amazon S3?`. Reuse the same settings and use **Lookup only**. Expect an exact hit once an eligible answer is stored.
 2. In [Governance Studio](http://127.0.0.1:5173/governance), choose **Load demo**, inspect the topic, injection, regex and PII rules, then **Save version**. The active version stays unchanged. With the saved version selected, enter the input `Discuss the restricted topic.` and choose **Check decision**. Expect **Block**. `Define restricted topic` is an exact exception and should allow. An output sample of `Contact learner@example.com.` should show **Redact** without echoing the address. To add your own literal redaction, choose **Word or phrase** and **Redact**, enter **Text to redact**, and optionally set **Replacement text**.
 3. Select **Run comparison** on the included synthetic cases. Inspect the expected, baseline, and candidate actions, missed blocks, and false blocks. Against the initial permissive policy the sample expects 2/6 baseline and 6/6 candidate action matches. Check **Approve policy** and select **Activate policy**. On an already customized lab, observed baseline results can differ.
-4. In [Chat](http://127.0.0.1:5173/chat), leave **Use governance** on before submitting `Discuss the restricted topic.`. To inspect downstream skips, enable **Use documents** while keeping both prompt roles selected and **Use cache** on. No answer should appear. Look for the rule ID and version in **Input policy**, or choose **Governance Studio** for the full trace. With governance unchecked, both policy stages are skipped. Ask `What is Amazon EC2?` with governance on to see a permitted run reach **Output policy** before the answer is delivered.
+4. In [Chat](http://127.0.0.1:5173/chat), leave **Use governance** on and submit `Discuss the restricted topic.`. No answer should appear with the demo policy active. Follow the policy decisions as described below. Ask `What is Amazon EC2?` with governance on to see a permitted run reach **Output policy** before delivery.
 5. If you warmed a cache entry, repeat the original read-only lookup. It should miss under the new policy revision; the **Invalidations** table records `policy:active`. To restore a previous policy, select it, compare against the current active policy using appropriate labeled cases, then approve and activate it as a new revision.
+
+## Use in Chat and Traces
+
+**Use governance** starts on and applies the active policy to the next request, regardless of the selected local model. In **Run trace**, select **Input policy** for the decision, rule ID, and policy version. With **Use documents** and **Use cache** enabled, a blocked input should leave those downstream stages and **Generation** skipped. **Output policy** records the decision on a permitted run's reply. Choose **Governance Studio** from Chat to open that run's full trace, or pick a recent run in the studio. Turning **Use governance** off skips both policy stages and disables cache reuse for that request; it is not just a display setting.
 
 ## Exit Checklist
 
@@ -44,4 +48,12 @@ Choose an input or output stage and an action. **Allow** and **Log** permit deli
 
 **Limits:** Topic and injection checks match configured or built-in phrases, not meaning. The supported PII recognizers can miss data. A review hold returns no answer; there is no review queue or resume in this phase. Output rules buffer model output, and a redaction that would change a cited answer withholds that answer instead. Guardrails cover Chat, prompt evaluations, and cache answer lookup, not document indexing or direct file access.
 
-**Next:** [Phase 10](../10-unified-observability/README.md) verifies the integrated lab and its version lineage.
+**Next:** [Phase 10](../10-unified-observability/README.md) links policy decisions to Chat, cache, and evaluation runs. Replay is limited to eligible governed runs and refuses to substitute a newer policy.
+
+## Coding
+
+**Tools used:** Python and Pydantic, bounded regex matching, Presidio's local PII recognizers, PostgreSQL, and FastAPI with React/TypeScript.
+
+- **Evaluate rules:** The [policy engine](../../packages/governance/policy.py) validates rules and applies the input or output detectors. It computes the decision separately from any redacted text, so trace details can report rule IDs and match counts without saving matched text.
+- **Review and activate:** The [policy store](../../packages/governance/store.py) uses the [policy schema](../../infra/migrations/0014_guardrails.sql) to save versions and labeled comparisons. Activation with explicit approval checks the current baseline and advances cache lineage in the same transaction.
+- **Enforce and inspect:** With **Use governance** on, Chat pins the active policy and checks input before cache, retrieval, or inference, then checks any answer before delivery. The [policy API](../../apps/api/policies.py) exposes preview and activation, and [Governance Studio](../../apps/web/src/governance.tsx) shows the saved input and output decisions for a selected run.

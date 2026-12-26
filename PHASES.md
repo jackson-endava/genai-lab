@@ -4,6 +4,8 @@ Start with [Phase 01](phases/01-local-infrastructure/README.md) and work through
 
 Run the commands from the same project root and keep configuration in its root `.env`. Use a phase guide to learn the feature and see an expected result or the [workflow index](WORKFLOWS.md) to look up a particular action later. Optional components are enabled only by the phases that need them.
 
+The workbench ships all phases together, so it may show controls you have not configured or learned yet. Each walkthrough covers the feature introduced in that phase. Follow its **Use in Chat and Traces** section where applicable, and use **Next** for connections that come later.
+
 | Phase | Requires | Status | Exit evidence |
 | --- | --- | --- | --- |
 | [01 Local Infrastructure](phases/01-local-infrastructure/README.md) | Ubuntu | `verified` | Fresh setup passed bootstrap, database and model health checks, and restart persistence. |

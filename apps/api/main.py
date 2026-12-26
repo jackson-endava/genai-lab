@@ -18,6 +18,7 @@ from apps.api.cache import router as cache_router
 from apps.api.documents import DocumentServices, router as documents_router
 from apps.api.evaluations import router as evaluations_router
 from apps.api.evaluations import validation_message as evaluation_validation_message
+from apps.api.guides import router as guides_router
 from apps.api.http import RESET_PATH, ResetGate, ResetMiddleware, event_frame, event_stream, local_origin, problem, problem_response
 from apps.api.policies import router as policies_router
 from apps.api.prompts import router as prompts_router
@@ -365,6 +366,8 @@ def create_app(environment: Mapping[str, str] | None = None) -> FastAPI:
     @application.exception_handler(psycopg.Error)
     async def storage_failure(_: Request, __: psycopg.Error):
         return problem_response(503, "trace_store", "The trace store is unavailable. Check PostgreSQL and run `make migrate`.")
+
+    application.include_router(guides_router)
 
     @application.get("/api/help/{guide}", response_class=PlainTextResponse, include_in_schema=False)
     def workflow_guide(guide: Literal["chat-and-traces", "infrastructure", "knowledge-base", "retrieval-lab", "model-and-training",

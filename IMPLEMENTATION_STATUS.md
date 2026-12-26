@@ -9,6 +9,7 @@ This page records what was observed and what was outside the verification scope.
 | Capability | Status | Evidence |
 | --- | --- | --- |
 | Phase and workflow documentation | `verified` | `make check-docs` passed for all 10 phase guides and 10 workflows. |
+| Rendered lab guides | `verified` | FastAPI rendered all 38 tracked Markdown files with new-tab link attributes and working local destinations and headings. Checks also confirmed that private paths return 404 and raw workflow Help remains available. Vite served the rendered Phase 07 guide over HTTP. Browser click-through was not performed. |
 | Phase 01 bootstrap | `verified` | `make bootstrap` passed all prerequisite checks, including Linux Node.js and npm. It created a new root `.env` and left it unchanged on rerun. |
 | Phase 01 database readiness and persistence | `verified` | `make up` and `make down` worked with new volumes; PostgreSQL, Qdrant, and Redis retained data after restart. Running the Python health entry point directly confirmed all three stores were healthy. |
 | Phase 01 local model availability | `verified` | The health command found `qwen2.5:0.5b` and rejected an absent tag. It checks inventory, not generation. |

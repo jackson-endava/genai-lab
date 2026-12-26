@@ -2,6 +2,8 @@
 
 **[Phase 02](../../phases/02-local-inference-and-ui/README.md). Trigger:** Open `/chat`, confirm a configured provider and model, and submit a message.
 
+For the Phase 02 walkthrough, use a model-only message and inspect the saved trace. This workflow also describes controls introduced by later phases; those features do not need to be configured to finish Phase 02.
+
 **Stages:** Validate sampling and model selection; start a run; stream `run`, `span`, `delta`, then `done` or `problem` events. A new request clears the previous trace without replacing the selected Graph or Table view. Running and succeeded graph nodes are green; pending nodes are red. Select a stage in either view: Request shows correlation IDs, Provider shows model selection, and Generation shows sampling, token counts, and the finish reason when available. In auto mode, complete local configuration wins. An unhealthy selected provider never triggers a fallback.
 
 **Model selection:** Use the [Models page](model-and-training.md) to choose an installed Ollama chat tag or either approved causal variant: **Trained model** (merged) or **LoRA adapter**. Trained models run on CPU, one text turn at a time. Set `LOCAL_MODEL_NAME` to a chat model such as `qwen2.5:0.5b` and keep `all-minilm:22m` in `EMBEDDING_MODEL_NAME` for retrieval. Classifiers and embedding-only tags cannot generate Chat replies.

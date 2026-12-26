@@ -2,7 +2,7 @@
 
 A local-first GenAI workbench for learning how inference, retrieval-augmented generation (RAG), prompt management, evaluations, caching, fine-tuning, governance, and observability fit together. It uses AWS Bedrock as a learning subject, but the default lab makes no AWS calls and does not emulate the Bedrock API. All ten [phases](PHASES.md) build on the same application.
 
-Start with [Phase 01](phases/01-local-infrastructure/README.md) on your own Ubuntu environment, including WSL. Once the app is running, index the [Bedrock study note](examples/bedrock-study-note.md), ask a question in Chat, open the citation, and follow the run to Operations. Later phases let you compare a new prompt, see why a response was reused, or replace a local generator with your own trained model.
+Start with [Phase 01](phases/01-local-infrastructure/README.md) on your own Ubuntu environment, including WSL, then use [Phase 02](phases/02-local-inference-and-ui/README.md) to send a model-only message and inspect its trace. Later phases add document citations, prompt versions, evaluations, answer reuse, training, governance, and cross-workflow lineage.
 
 The default setup needs no cloud account or GPU. Internet access may be needed to obtain dependencies, container images, or models. The lab is a loopback, single-user learning environment, not a production deployment. See [implementation status](IMPLEMENTATION_STATUS.md) for verified behavior and remaining limits.
 
@@ -28,6 +28,8 @@ The default setup needs no cloud account or GPU. Internet access may be needed t
 	```
 
 5. In separate project-root terminals, run `make api` and `make web`. Open [Chat](http://127.0.0.1:5173/chat) to send a message or [Infrastructure](http://127.0.0.1:5173/operations/infrastructure) to check dependencies. [Phase 02](phases/02-local-inference-and-ui/README.md) explains provider selection and how to inspect a saved run.
+
+Open [Lab guides](http://127.0.0.1:5173/api/guides/README.md) or use the workbench's Help button to read the rendered documentation. Its links open in new tabs. GitHub and editor previews control their own Markdown link behavior; use Ctrl-click (Cmd-click on macOS) there.
 
 The API starts a short-lived worker for saved document jobs and evaluations. Run `make worker` for continuous inbox watching or when `WORKFLOW_WORKER_MODE=manual`. Follow [Phase 04](phases/04-advanced-rag/README.md) before asking questions over indexed documents, [Phase 07](phases/07-semantic-cache/README.md) to enable the cache, and [Phase 08](phases/08-fine-tuning/README.md) to install the separate training environment. Stop native processes before running `make down`; it preserves the Compose volumes.
 

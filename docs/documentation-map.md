@@ -8,6 +8,7 @@
 | [Specification](../LOCAL_AGENTIC_AI_LAB.md) | What is in scope, and what requirements must the lab meet? |
 | [Phases](../PHASES.md) and [workflows](../WORKFLOWS.md) | Which lesson comes next, or which guide describes the task at hand? |
 | [Architecture](architecture.md) and [implementation status](../IMPLEMENTATION_STATUS.md) | Which component owns a responsibility, and what behavior has been verified? |
+| [Lab guides](http://127.0.0.1:5173/api/guides/README.md) | Where can I read the guides and open their links in new browser tabs? |
 
 | Workflow | Ownership | Update when |
 | --- | --- | --- |
@@ -23,6 +24,8 @@
 | [Operations](workflows/operations.md) | 10; observability, inference, API, web, and infra | Replay, exports, worker readiness, or cross-workflow joins change. |
 
 For new pages, add a workflow, a row here, a link from its owning phase, and a link in UI help. Each guide covers trigger, stages and decisions, version effects, invalidation, failure or retry, and links to implementation. Document planned UI routes and commands as planned, not as successful demos.
+
+The workbench's Help button opens the rendered workflow. Relative links still work in GitHub and editor previews, where the viewer controls tab behavior. The raw workflow text remains available at `/api/help/{guide}`.
 
 ## Decisions and Fixtures
 

@@ -4,7 +4,7 @@
 
 **Services/models:** [Compose](../../infra/compose/compose.yaml) pins PostgreSQL for metadata, Qdrant for vectors, and Redis for caching. Ollama runs separately and serves an explicitly selected local model. `qwen2.5:0.5b` is a verified starter tag for the availability check, not a tool-calling recommendation.
 
-**Entry points:** The [root Make targets](../../Makefile) call [bootstrap](../../scripts/ubuntu/bootstrap.py) and [health](../../scripts/ubuntu/health.py). See the [infrastructure workflow](../../docs/workflows/infrastructure.md). To use `/operations/infrastructure` and `GET /api/health`, follow the [Phase 02 startup steps](../02-local-inference-and-ui/README.md#run-and-inspect).
+**Entry points:** The [root Make targets](../../Makefile) call [bootstrap](../../scripts/ubuntu/bootstrap.py) and [health](../../scripts/ubuntu/health.py). See the [infrastructure workflow](../../docs/workflows/infrastructure.md). This phase uses the CLI; it does not need the API or web app running.
 
 ## What Runs Where
 
@@ -58,8 +58,6 @@ Use `make bootstrap` after installing prerequisites, `make up` to start or resto
 
 **Troubleshooting:** If the stores report healthy but `make health` prints `NOT READY Ollama: set LOCAL_MODEL_NAME and LOCAL_MODEL_BASE_URL in .env.`, one or both settings are empty. Set both values in the root `.env`, confirm Ollama is running and the tag appears in `ollama list`, then rerun `make health`. If a store port is busy, change `POSTGRES_PORT`, `QDRANT_PORT`, or `REDIS_PORT` in `.env`. PostgreSQL initializes its database and login only when the volume is empty; changing environment credentials does not reset an existing database. Keep `.env` private, and do not delete data just to resolve an authentication mismatch.
 
-**Optional retrieval models:** Neither is needed for `make health`. In [Phase 04](../04-advanced-rag/README.md#set-up), `EMBEDDING_MODEL_NAME=all-minilm:22m` uses Ollama to turn document passages and queries into vectors. `RERANKER_MODEL_NAME=Xenova/ms-marco-MiniLM-L-6-v2` optionally rescores the retrieved passages for relevance. That guide has the full settings and download commands.
-
 **Exit checklist:**
 
 - [x] Implement the prerequisite checks, idempotent configuration, and start/health/stop commands.
@@ -67,4 +65,14 @@ Use `make bootstrap` after installing prerequisites, `make up` to start or resto
 - [x] Run the local commands directly and inspect the startup, health, and restart results.
 - [x] Run the full sequence from a fresh workspace on Ubuntu with prerequisites installed, no existing `.env`, and empty volumes. Record the result in [implementation status](../../IMPLEMENTATION_STATUS.md).
 
-**Known limitations:** Model discovery confirms the tag exists; it does not load it, run inference, or select a remote provider. Chat, provider selection, and UI arrive in [Phase 02](../02-local-inference-and-ui/README.md).
+**Known limitations:** Model discovery confirms the tag exists; it does not load it, run inference, or select a remote provider.
+
+**Next:** [Phase 02](../02-local-inference-and-ui/README.md#run-and-inspect) uses these stores and the installed chat model to serve Chat and the Infrastructure screen. [Phase 04](../04-advanced-rag/README.md#set-up) adds an embedding model (`all-minilm:22m`) and an optional reranker (`Xenova/ms-marco-MiniLM-L-6-v2`). Neither is needed for `make health`.
+
+## Coding
+
+**Tools used:** GNU Make, Python, Docker Compose, PostgreSQL, Qdrant, Redis, and native Ollama.
+
+- **Bootstrap:** The [Make targets](../../Makefile) call the [Python bootstrap script](../../scripts/ubuntu/bootstrap.py) to check prerequisite versions and create the root `.env` from the [template](../../.env.example) only when it is missing.
+- **Service lifecycle:** The [Compose configuration](../../infra/compose/compose.yaml) defines the core services, loopback ports, health probes, and named volumes. `make up` waits for readiness; `make down` leaves the volumes in place.
+- **Health:** The [health script](../../scripts/ubuntu/health.py) reads the Compose service statuses and checks the configured tag against Ollama's model inventory. It exits nonzero when a required dependency is unready; it does not run a model prompt.

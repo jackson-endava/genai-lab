@@ -20,8 +20,10 @@ Complete [Phase 01](../01-local-infrastructure/README.md) first. Run the command
 
 ## Run and Inspect
 
+This exercise uses model-only Chat. The current workbench ships all phases together, so it may show additional controls and stages. No templates, indexed documents, or other lab features need to be configured here.
+
 1. In two terminals at the project root, run `make api` and `make web`, respectively. Open [Chat](http://127.0.0.1:5173/chat). The [Infrastructure view](http://127.0.0.1:5173/operations/infrastructure) reports readiness for the API, databases, and selected provider. See the [infrastructure workflow](../../docs/workflows/infrastructure.md) for what each check does.
-2. Open [Models](http://127.0.0.1:5173/models), choose the **Active chat model**, and optionally load it. Expect installed chat tags and their load state, placement, and quantization when Ollama reports them. In Chat, verify the displayed tag, optionally adjust temperature or max tokens, and send a short prompt. The provider stays fixed for the API process. See the [Models workflow](../../docs/workflows/model-and-training.md).
+2. Open [Models](http://127.0.0.1:5173/models), choose the **Active chat model**, and optionally load it. Expect installed chat tags and their load state, placement, and quantization when Ollama reports them. In Chat, verify the displayed tag, optionally adjust **Max tokens** under sampling settings, and send a short prompt. Use the API example below to compare temperatures independently of the workbench defaults. The provider stays fixed for the API process. See the [Models workflow](../../docs/workflows/model-and-training.md).
 3. While the reply streams, select **Request**, **Provider**, or **Generation** in **Graph** or **Table** to inspect its details. Running and succeeded nodes are green; pending nodes are red. Send a second prompt with **Table** selected: the previous durations, statuses, and details clear, and each stage updates from the new run. Use the run ID from **Request** or **Run configuration** to reopen the saved trace. Prompts and generated text are not persisted in the trace.
 4. Stop the API and web processes with `Ctrl+C`, then run `make down` to stop the stores and keep their volumes. This does not stop Ollama.
 
@@ -31,8 +33,7 @@ Complete [Phase 01](../01-local-infrastructure/README.md) first. Run the command
 | --- | --- | --- |
 | **Models** > **Active chat model** | Selects a generator for the workbench, not an embedding tag or a new provider. | Confirm the selected tag in Chat and in the saved **Provider** span. |
 | **Load** / **Unload** for Ollama | Warms the selected model or releases its runtime memory. Neither changes the configured default or deletes weights. | Refresh Models to see what Ollama reports. A later request can load an unloaded tag. |
-| **Temperature** / **Max tokens** | Adjusts sampling variability and the reply budget. Turn off cache reuse when comparing temperatures. | Compare the selected settings, token usage, and stop reason in **Generation**. |
-| **Use system prompt** | Uses the active version from Prompt Lab for Chat. Turn it off for a model-only turn without that template. | The prompt span identifies the rendered version when enabled. |
+| **Temperature** / **Max tokens** | Adjusts sampling variability and the generation budget. | Compare the selected settings, token usage, and stop reason in **Generation**. |
 | **Graph**, **Table**, and run ID | Show the same live stages or reopen saved metadata after the reply. | The trace keeps settings, IDs, and measured stages, not the conversation text. |
 
 ## Local Verification and Notes
@@ -42,12 +43,22 @@ Complete [Phase 01](../01-local-infrastructure/README.md) first. Run the command
 	```bash
 	curl -fsSN http://127.0.0.1:8000/api/chat \
 		-H 'Content-Type: application/json' \
-		-d '{"messages":[{"role":"user","content":"Explain local inference in one sentence."}],"max_tokens":48}'
+		-d '{"messages":[{"role":"user","content":"Explain local inference in one sentence."}],"temperature":0,"max_tokens":256}'
 	```
 
-	Look for `delta` events containing text and a `done` event with the run ID. From Chat, open that saved trace to see what the API recorded.
-- To see how the output budget affects a reply, set **Max tokens** to `16` and ask for a long story. If the provider reports that it hit a token limit, the **Generation** span will say so. That reason is saved with the span; providers that do not report a recognized finish reason leave it blank.
+	Look for `delta` events containing text and a `done` event with the run ID. From Chat, open that saved trace to see what the API recorded. Repeat with `temperature` set to `0.7` and compare the two saved settings. Thinking models may need a larger `max_tokens` budget to return visible answer text.
+- With a non-thinking model such as the starter `qwen2.5:0.5b`, set **Max tokens** to `16` and ask for a long story. If the provider reports that it hit a token limit, the **Generation** span will say so. That reason is saved with the span; providers that do not report a recognized finish reason leave it blank.
 - If a port is busy, use the same `API_PORT` for both Make targets and override `WEB_PORT` for the web process. If trace storage is unready, check PostgreSQL and rerun `make migrate`. If the model is missing, verify the exact tag with `ollama list` or check the API model settings. The Phase 01 CLI `make health` checks Ollama; the Phase 02 Infrastructure screen checks whichever provider is selected.
 - **Code and API:** [FastAPI routes](../../apps/api/main.py), [workbench](../../apps/web/src/workbench.tsx), [inference adapters](../../packages/inference/runtime.py), and [trace store](../../packages/observability/store.py). The API is documented at [OpenAPI UI](http://127.0.0.1:8000/docs); key endpoints are `GET /api/health`, `GET /api/models`, `POST /api/chat`, and `GET /api/runs/{run_id}/events`. See the [chat workflow](../../docs/workflows/chat-and-traces.md).
 
-**Limits:** Use model-only Chat for this exercise. [Phase 04](../04-advanced-rag/README.md) configures document retrieval. The optional API adapter has not been verified with a real remote account. **Next:** [Phase 03](../03-document-sync/README.md) reuses the app and trace storage contracts for document jobs.
+**Limits:** The optional API adapter has not been verified with a real remote account.
+
+**Next:** [Phase 03](../03-document-sync/README.md) reuses the app and trace storage for document jobs. [Phase 04](../04-advanced-rag/README.md) adds evidence and citations to Chat; [Phase 05](../05-prompt-lifecycle/README.md) introduces its prompt controls.
+
+## Coding
+
+**Tools used:** FastAPI, Pydantic, HTTPX, Ollama, PostgreSQL, React, TypeScript, Vite, and server-sent events (SSE).
+
+- **Select and call a provider:** [Provider configuration](../../packages/inference/config.py) validates the selected mode. [Model runtime](../../packages/inference/runtime.py) reads Ollama's inventory and streams from Ollama or an explicitly configured OpenAI-compatible endpoint through a common interface.
+- **Stream and save:** The [Chat endpoint](../../apps/api/main.py) sends reply chunks and trace updates through the [SSE response helpers](../../apps/api/http.py). The [trace migration](../../infra/migrations/0001_chat_traces.sql) and [trace store](../../packages/observability/store.py) persist run settings and span metadata, not the conversation.
+- **Render the run:** The [Chat workbench](../../apps/web/src/workbench.tsx) consumes the stream. The [trace view](../../apps/web/src/trace.tsx) renders the same stages as a graph or table and can reopen saved runs.

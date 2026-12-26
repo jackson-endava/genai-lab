@@ -365,7 +365,7 @@ export function App() {
       <div className="mast-status">{models && <span className="provider-label">{providerLabel(models.provider)}</span>}
         <Status ready={state?.ready ?? false} pending={loading} />
         <a className="icon-button help-link" title="Workflow guide" aria-label="Workflow guide" target="_blank" rel="noopener noreferrer"
-          href={`/api/help/${guides[path]}`}><BookOpen size={16} /></a></div>
+          href={`/api/guides/docs/workflows/${guides[path]}.md`}><BookOpen size={16} /></a></div>
     </header>
     <div className="layout">
       <aside className="sidebar">

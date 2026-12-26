@@ -468,7 +468,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
                     setUpload(invalid ? undefined : file);
                   }} />
               </label>
-              <a className="span-link" href="/api/help/model-and-training" target="_blank" rel="noopener noreferrer"><BookOpen size={14} /> Dataset format</a>
+              <a className="span-link" href="/api/guides/docs/workflows/model-and-training.md#dataset-formats" target="_blank" rel="noopener noreferrer"><BookOpen size={14} /> Dataset format</a>
               {fileError && <TrainingIssue text={fileError} />}
             </div>}
             {!useUpload && dataset && <dl className="trace-fields"><DatasetFields dataset={dataset} /></dl>}

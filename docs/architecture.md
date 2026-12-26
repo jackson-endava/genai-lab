@@ -18,6 +18,8 @@ examples/             small, labeled usage examples
 
 Use the [README](../README.md#project-structure) to find entry points. The FastAPI-generated contract at `http://127.0.0.1:8000/docs` describes the running routes; the versioned payloads are defined with their [domain code](../packages/). Phase guides and [workflows](../WORKFLOWS.md) own executable walkthroughs, so experiments do not need a separate implementation tree.
 
+The read-only [guide route](../apps/api/guides.py) renders project Markdown for workbench Help with `markdown-it-py`. It resolves relative links to other guides and published source files and opens links in new tabs. Local settings, managed artifacts, and paths outside the publication scope are not served.
+
 ## Runtime Paths
 
 - **Ask:** The browser submits a typed Chat request. The API checks policy, optionally looks up an eligible cache answer, and otherwise runs retrieval and the selected generator as needed. Grounding and output policy decide what can be delivered. Server-sent events carry live output and stage metadata; the saved trace pins versions without storing the conversation.

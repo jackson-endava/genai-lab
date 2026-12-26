@@ -1,6 +1,10 @@
 # Cache Lab
 
-**[Phase 07](../../phases/07-semantic-cache/README.md). Trigger:** In Cache Lab, explicitly select **Model only** or **Document**. Document mode requires one indexed source. **Ask with cache** generates on a miss and can store an eligible answer. **Lookup only** returns the existing answer and any citations on a hit; on a miss, use **Ask with cache** to generate one. Neither **Lookup only** nor **Fixture audit** generates, warms the cache, or changes chat hit counters. Chat uses independent cached turns by default for local model-only and library RAG requests with governance.
+**[Phase 07](../../phases/07-semantic-cache/README.md). Trigger:** In Cache Lab, explicitly select **Model only** or **Document**. Document mode requires one indexed source. **Ask with cache** generates on a miss and can store an eligible answer. **Lookup only** returns the existing answer and any citations on a hit; on a miss, use **Ask with cache** to generate one. Neither **Lookup only** nor **Fixture audit** generates, warms the cache, or changes chat hit counters.
+
+## Use in Chat and Traces
+
+Enable `CACHE_ENABLED=1` before starting the API. In Chat with a local generator, leave **Use governance** and **Use cache** on. Repeat an eligible question with the same settings, then inspect **Cache** for the hit or miss reason and linked origin run. A hit skips **Generation** and, for document Chat, **Retrieval**. Chat's **Use documents** searches the library, so it does not warm the same entries as Cache Lab's one-document selection. See the [Phase 07 Chat walkthrough](../../phases/07-semantic-cache/README.md#use-in-chat-and-traces) for a step-by-step check.
 
 **Generator:** Cache Lab uses the compatible selection from Models, including approved **Trained model** and **LoRA adapter** variants, or an eligible default. The model appears above the request. Cache lineage distinguishes the merged and adapter model IDs even when their registered artifact digest is the same. Lookup-only requests do not need a warm generator.
 
