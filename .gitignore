@@ -10,3 +10,4 @@ node_modules/
 dist/
 training/adapters/*
 !training/adapters/.gitkeep
+chat.json

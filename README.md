@@ -10,7 +10,14 @@ The default setup needs no cloud account or GPU. Internet access may be needed t
 
 1. Install missing tools using the [Phase 01 prerequisites](phases/01-local-infrastructure/README.md#install-prerequisites). Compose runs the stores; Ollama runs separately.
 2. From the directory containing the [Makefile](Makefile), run `make bootstrap`. It checks your tools and creates the root `.env` from the [environment template](.env.example) if needed. Keep the generated database password private.
-3. Use `ollama list` to find an installed chat model. Before starting the lab, set `LOCAL_MODEL_NAME` to its exact tag in the root `.env`, for example `qwen2.5:0.5b`. Set `LOCAL_MODEL_BASE_URL=http://localhost:11434` for the default Ollama server. Leave remote settings blank for the local walkthrough.
+3. Start Ollama if it is not already running. Use `ollama list` to find an installed chat model. For example, run `ollama pull qwen2.5:0.5b` if you need the starter model, then set both values in the root `.env`:
+
+	```dotenv
+	LOCAL_MODEL_NAME=qwen2.5:0.5b
+	LOCAL_MODEL_BASE_URL=http://localhost:11434
+	```
+
+	Use the exact installed tag and the URL of your running Ollama server. Leave remote settings blank for the local walkthrough. See [Phase 01 troubleshooting](phases/01-local-infrastructure/README.md#configure-and-run) if `make health` still reports Ollama as not ready.
 4. From the project root, start the databases, check readiness, and prepare the app:
 
 	```bash

@@ -17,29 +17,48 @@
 
 ## Install Prerequisites
 
-Use Ubuntu and install only tools you do not already have. For GNU Make and Python 3.10+ with virtual environment support, use the Ubuntu packages:
+Use Ubuntu and install only what you do not already have. Use the Ubuntu packages for the `libatomic1` runtime library, GNU Make, and Python 3.10+ with virtual environment support:
 
 ```bash
 sudo apt update
-sudo apt install make python3 python3-venv
+sudo apt install -y libatomic1
+sudo apt install make
+sudo apt install python3 python3-venv
 ```
 
 - Install [Node.js](https://nodejs.org/en/download) 22.12 or newer for Linux, with npm. Both `node` and `npm` must be on the Ubuntu shell's `PATH`. If you installed Node with `nvm`, load it with `. "${NVM_DIR:-$HOME/.nvm}/nvm.sh"`, then run `nvm use 22.12.0` (or your installed version) in the same terminal before running Make. `node -p 'process.platform'` should print `linux`, and `npm --version` should print a version.
-- Install [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) 28 or newer and the [Docker Compose plugin](https://docs.docker.com/compose/install/linux/) 2.20 or newer. Start Docker and ensure `docker info` works in the shell that will run Make. You do not need to install PostgreSQL, Qdrant, or Redis on the host.
+- Install [Docker Engine](https://docs.docker.com/engine/install/ubuntu/) 28 or newer and the [Docker Compose plugin](https://docs.docker.com/compose/install/linux/) 2.20 or newer. Start Docker. For a standard Docker Engine install, if your Ubuntu user cannot run Docker without `sudo`, run:
+
+	```bash
+	sudo groupadd -f docker
+	sudo usermod -aG docker "$USER"
+	newgrp docker
+	```
+
+	The `docker` group grants root-level privileges. Run `docker info` and the Make commands from the new shell. You do not need to install PostgreSQL, Qdrant, or Redis on the host.
 - Install [Ollama for Linux](https://docs.ollama.com/linux). Internet access is needed for initial tool, image, and model downloads, but no paid account is required.
 
 ## Configure and Run
 
 1. In the directory containing the [Makefile](../../Makefile), run `make bootstrap`. It checks prerequisites without installing packages and creates an ignored `.env` in that directory with a random local database password. Resolve any reported prerequisites and rerun. If `.env` already exists, bootstrap does not fill or replace any values.
 2. Start `ollama serve` in a separate terminal if Ollama is not already running. Run `ollama list` and choose an installed tag. If you need the starter model, run `ollama pull qwen2.5:0.5b`, then run `ollama list` again to confirm the exact tag.
-3. Before starting the databases, edit the **project-root `.env`**. Keep the generated `POSTGRES_PASSWORD`. If you brought an existing `.env`, check it against the [template](../../.env.example) and set a private random password if it is missing. Set `LOCAL_MODEL_NAME` to your chosen tag and keep `LOCAL_MODEL_BASE_URL=http://localhost:11434` unless Ollama uses another loopback HTTP address. Leave remote API, embedding, and reranker settings blank for this phase. Compose reads the root file automatically; exported shell variables with the same names override it. Do not commit `.env`.
+3. Before starting the databases, edit the **project-root `.env`**. Keep the generated `POSTGRES_PASSWORD`. If you brought an existing `.env`, check it against the [template](../../.env.example) and set a private random password if it is missing. For the starter model on Ollama's default port, set:
+
+	```dotenv
+	LOCAL_MODEL_NAME=qwen2.5:0.5b
+	LOCAL_MODEL_BASE_URL=http://localhost:11434
+	```
+
+	For another model, copy its exact tag from `ollama list`. For a custom Ollama port, use its actual loopback HTTP URL without an `/api` or `/v1` suffix. Leave remote API, embedding model, and reranker model names blank for this phase. Exported shell variables with the same names override `.env`. Do not commit `.env`.
 4. Run `make up` to pull the pinned images if needed, start the databases, and wait for their readiness probes. Run `make health`: expect three healthy stores and an available model. The command exits nonzero if any check fails. The store and model checks can run while Node.js or the Python venv tooling is still pending, but Phase 01 requires a successful bootstrap to finish.
 5. Run `make down`, then `make up` and `make health` again. The same Compose project reuses its named volumes; readiness should return without recreating the stored data.
 6. When finished, run `make down` to stop the stores and keep their volumes. This does not stop native Ollama.
 
 Use `make bootstrap` after installing prerequisites, `make up` to start or restore the stores, and `make health` to diagnose them without changing anything. Use `make down` for a normal stop, not to reset the lab.
 
-**Troubleshooting:** If a port is busy, change `POSTGRES_PORT`, `QDRANT_PORT`, or `REDIS_PORT` in `.env`. PostgreSQL initializes its database and login only when the volume is empty; changing environment credentials does not reset an existing database. Keep `.env` private, and do not delete data just to resolve an authentication mismatch.
+**Troubleshooting:** If the stores report healthy but `make health` prints `NOT READY Ollama: set LOCAL_MODEL_NAME and LOCAL_MODEL_BASE_URL in .env.`, one or both settings are empty. Set both values in the root `.env`, confirm Ollama is running and the tag appears in `ollama list`, then rerun `make health`. If a store port is busy, change `POSTGRES_PORT`, `QDRANT_PORT`, or `REDIS_PORT` in `.env`. PostgreSQL initializes its database and login only when the volume is empty; changing environment credentials does not reset an existing database. Keep `.env` private, and do not delete data just to resolve an authentication mismatch.
+
+**Optional retrieval models:** Neither is needed for `make health`. In [Phase 04](../04-advanced-rag/README.md#set-up), `EMBEDDING_MODEL_NAME=all-minilm:22m` uses Ollama to turn document passages and queries into vectors. `RERANKER_MODEL_NAME=Xenova/ms-marco-MiniLM-L-6-v2` optionally rescores the retrieved passages for relevance. That guide has the full settings and download commands.
 
 **Exit checklist:**
 
