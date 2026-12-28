@@ -9,6 +9,13 @@ export type Model = {
   name: string;
   version: string | null;
   quantization: string | null;
+  default_max_tokens?: number | null;
+  min_output_tokens?: number;
+  max_output_tokens?: number | null;
+  max_grounded_output_tokens?: number | null;
+  min_temperature?: number;
+  max_temperature?: number;
+  default_temperature?: number;
   loaded: boolean | null;
   placement: string | null;
   artifact_id?: string | null;
@@ -31,7 +38,6 @@ export type OperationsStatus = { document_worker: { ready: boolean; seen_at: str
   workflow_worker_on_demand: boolean;
   training_ready: boolean; api_cpu_seconds: number; api_peak_rss_bytes: number | null };
 export type Message = { role: 'user' | 'assistant'; content: string };
-export type Sampling = { temperature: number; max_tokens: number };
 export type Problem = { code: string; message: string };
 export type Stage = 'request' | 'input_policy' | 'provider' | 'cache' | 'retrieval' | 'prompt' | 'generation' | 'grounding' | 'output_policy';
 export type RunStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
@@ -43,7 +49,7 @@ export type Run = {
   status: RunStatus;
   started_at: string;
   ended_at: string | null;
-  config_snapshot: Sampling & { model: string; model_version: string | null; provider: Provider; device: string;
+  config_snapshot: { temperature: number | null; max_tokens: number | null; model: string; model_version: string | null; provider: Provider; device: string;
     retrieval?: SearchOptions | null; prompt_version?: string | null; prompt?: PromptUse | null; system_prompt?: PromptUse | null;
     grounding_version?: string | null; cache_requested?: boolean; policy?: PolicyStamp | null };
 };

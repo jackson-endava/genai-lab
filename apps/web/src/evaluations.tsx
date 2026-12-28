@@ -9,6 +9,7 @@ import type { CreateEvaluation, DatasetInput, EvaluationCase, EvaluationDataset,
 import { IndexedDocumentSelect } from './indexed-document-select';
 import { promptDetail, promptNames } from './prompts-api';
 import type { PromptDetail, PromptName } from './prompts-api';
+import { useOutputTokens, useTemperature } from './sampling';
 import { clock, TraceState } from './trace';
 
 type SampleCase = Pick<EvaluationCase, 'key' | 'question' | 'expected'> & Partial<EvaluationCase>;
@@ -219,13 +220,14 @@ function RunForm({ dataset, models, preferredModel, onQueued }: {
   const [modelChoice, setModelChoice] = useState<string>();
   const model = modelChoice !== undefined && (!modelChoice || models.some(item => item.name === modelChoice)) ? modelChoice : preferredModel ?? '';
   const [repetitions, setRepetitions] = useState(1);
-  const [temperature, setTemperature] = useState(0);
-  const [tokens, setTokens] = useState(192);
+  const selectedModel = models.find(item => item.name === model);
+  const temperature = useTemperature(selectedModel, 0);
+  const rag = dataset.route === 'document-selection';
+  const outputTokens = useOutputTokens(selectedModel, { fallback: model ? 192 : null, fallbackMaximum: model ? 512 : undefined, grounded: rag });
   const [rerank, setRerank] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const keys = useActionKey();
-  const rag = dataset.route === 'document-selection';
   const role = rag ? 'RAG/User' : 'System';
   const baseline = left || prompts?.active_version_id || '';
   const candidate = right || prompts?.versions.find(version => version.version_id !== baseline && version.state === 'candidate')?.version_id || (rag ? baseline : '');
@@ -245,11 +247,11 @@ function RunForm({ dataset, models, preferredModel, onQueued }: {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!baseline || !candidate || samePrompts || busy) return;
+    if (!baseline || !candidate || samePrompts || busy || !outputTokens.valid || !temperature.valid) return;
     setError(''); setBusy(true);
     try {
       const body: CreateEvaluation = { dataset_version_id: dataset.dataset_version_id, baseline_version_id: baseline,
-        candidate_version_id: candidate, settings: { model: model || null, repetitions, temperature, max_tokens: tokens, rerank,
+        candidate_version_id: candidate, settings: { model: model || null, repetitions, temperature: temperature.override, max_tokens: outputTokens.override, rerank,
           ...(rag && document !== 'fixture' ? { document_scope: { document_id: document || null } } : {}),
           ...(rag && (leftSystem || rightSystem) ? { system_prompts: { baseline_version_id: leftSystem || null, candidate_version_id: rightSystem || null } } : {}) } };
       const result = await queueEvaluation(body, keys.get(body));
@@ -285,11 +287,13 @@ function RunForm({ dataset, models, preferredModel, onQueued }: {
         <option value="">Worker default</option>{models.map(item => <option key={item.name} value={item.name}>{item.label ?? item.name}</option>)}
       </select></label>
       <label>Repeats per case<input type="number" min="1" max="3" required value={repetitions} onChange={event => setRepetitions(Number(event.target.value))} /></label>
-      <label>Temperature<input type="number" min="0" max="2" step="0.1" required value={temperature} onChange={event => setTemperature(Number(event.target.value))} /></label>
-      <label>Max tokens<input type="number" min="32" max="512" required value={tokens} onChange={event => setTokens(Number(event.target.value))} /></label>
+      <label>Temperature<input type="number" min={temperature.minimum} max={temperature.maximum} step="any" value={temperature.value}
+        placeholder={temperature.placeholder} title="Clear to use the lowest supported temperature" onChange={event => temperature.setValue(event.target.value)} /></label>
+      <label>Max tokens<input type="number" min={outputTokens.minimum} max={outputTokens.maximum} step="1" value={outputTokens.value}
+        placeholder={outputTokens.placeholder} title="Clear to use the model default" onChange={event => outputTokens.setValue(event.target.value)} /></label>
     </div>
     <div className="evaluation-actions">
-      <button className="button prompt-primary" disabled={busy || !baseline || !candidate || samePrompts}>
+      <button className="button prompt-primary" disabled={busy || !baseline || !candidate || samePrompts || !outputTokens.valid || !temperature.valid}>
         <Play size={15} /> {busy ? 'Queueing...' : 'Queue comparison'}</button>
       {dataset.route === 'document-selection' && <label className="document-filter"><input type="checkbox" checked={rerank} onChange={event => setRerank(event.target.checked)} /> Rerank</label>}
     </div>

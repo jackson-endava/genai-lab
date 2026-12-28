@@ -1,10 +1,15 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
 
 from packages.prompts.contracts import PromptTrial
 from packages.retrieval.contracts import SearchOptions
+
+
+DEFAULT_OUTPUT_TOKENS = 256
+MAX_OUTPUT_TOKENS = 2_147_483_647
+OutputTokens = Annotated[int, Field(ge=1, le=MAX_OUTPUT_TOKENS)]
 
 
 class Message(BaseModel):
@@ -29,8 +34,8 @@ class ChatRequest(BaseModel):
 
     messages: list[Message] = Field(min_length=1, max_length=24)
     model: str | None = Field(default=None, min_length=1, max_length=250)
-    temperature: float = Field(default=0.3, ge=0, le=2)
-    max_tokens: int = Field(default=256, ge=16, le=2048)
+    temperature: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    max_tokens: OutputTokens | None = None
     retrieval: SearchOptions | None = None
     prompt_trial: PromptTrial | None = None
     prompts: ChatPrompts | None = None

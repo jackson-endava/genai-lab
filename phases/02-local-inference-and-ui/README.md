@@ -18,6 +18,12 @@ Complete [Phase 01](../01-local-infrastructure/README.md) first. Run the command
 	Leave `MODEL_API_*` blank for local use. To opt in to an OpenAI-compatible provider, set `MODEL_PROVIDER=api` and fill `MODEL_API_BASE_URL` (include the API prefix, typically `/v1`), `MODEL_API_NAME`, and `MODEL_API_KEY`. In `auto`, complete local settings take priority; an unavailable selected provider is reported without fallback. Restart the API after changing `.env`.
 3. Run `make install-api install-web`. This creates the Python `.venv` and installs the pinned Python and npm dependencies. Then run `make up migrate` to start Phase 01 services and apply the [PostgreSQL trace migration](../../infra/migrations/0001_chat_traces.sql). It is safe to rerun `make migrate`.
 
+## Limits and Defaults
+
+- **Temperature:** The sampling panel uses the selected generator's limits and default when reported. Otherwise the lab uses a range of `0-2` and a default of `0.3` unless the model reports a different default. Clear an edit to restore the automatic value. [Use cache](../07-semantic-cache/README.md#limits-and-defaults) locks temperature to `0`; turn it off for this walkthrough when comparing temperatures.
+- **Max tokens:** Use the model's output limit when available. For Ollama this can include a positive `num_predict`; when no separate limit is available, use the reported context size. Chat falls back to `256` if no usable budget is reported. A context window also holds the input, and thinking models can use tokens before returning visible text, so the displayed budget is not a guaranteed reply length.
+- **Request size:** Chat accepts up to 24 messages, with 4,000 characters per message and 16,000 total. A long request within those app limits can still exceed the selected model's context. If generation fails, check beside the reply and in the failed trace stage for the reported cause.
+
 ## Run and Inspect
 
 This exercise uses model-only Chat. The current workbench ships all phases together, so it may show additional controls and stages. No templates, indexed documents, or other lab features need to be configured here.
@@ -33,7 +39,7 @@ This exercise uses model-only Chat. The current workbench ships all phases toget
 | --- | --- | --- |
 | **Models** > **Active chat model** | Selects a generator for the workbench, not an embedding tag or a new provider. | Confirm the selected tag in Chat and in the saved **Provider** span. |
 | **Load** / **Unload** for Ollama | Warms the selected model or releases its runtime memory. Neither changes the configured default or deletes weights. | Refresh Models to see what Ollama reports. A later request can load an unloaded tag. |
-| **Temperature** / **Max tokens** | Adjusts sampling variability and the generation budget. | Compare the selected settings, token usage, and stop reason in **Generation**. |
+| **Temperature** / **Max tokens** | Adjusts sampling variability and the generation budget. Both fields show the selected model's range and default. Clear an edit to use the automatic value again; turn off **Use cache** to edit temperature. | Switch generators in Models and reopen the Chat sampling settings to compare their ranges. Inspect the effective settings, token usage, and stop reason in **Generation**. |
 | **Graph**, **Table**, and run ID | Show the same live stages or reopen saved metadata after the reply. | The trace keeps settings, IDs, and measured stages, not the conversation text. |
 
 ## Local Verification and Notes
@@ -43,10 +49,10 @@ This exercise uses model-only Chat. The current workbench ships all phases toget
 	```bash
 	curl -fsSN http://127.0.0.1:8000/api/chat \
 		-H 'Content-Type: application/json' \
-		-d '{"messages":[{"role":"user","content":"Explain local inference in one sentence."}],"temperature":0,"max_tokens":256}'
+		-d '{"messages":[{"role":"user","content":"Explain local inference in one sentence."}],"temperature":0}'
 	```
 
-	Look for `delta` events containing text and a `done` event with the run ID. From Chat, open that saved trace to see what the API recorded. Repeat with `temperature` set to `0.7` and compare the two saved settings. Thinking models may need a larger `max_tokens` budget to return visible answer text.
+	Look for `delta` events containing text and a `done` event with the run ID. From Chat, open that saved trace to see the resolved budget. Repeat with `temperature` set to `0.7` if the selected model supports it, or pass `max_tokens` explicitly to compare the saved settings.
 - With a non-thinking model such as the starter `qwen2.5:0.5b`, set **Max tokens** to `16` and ask for a long story. If the provider reports that it hit a token limit, the **Generation** span will say so. That reason is saved with the span; providers that do not report a recognized finish reason leave it blank.
 - If a port is busy, use the same `API_PORT` for both Make targets and override `WEB_PORT` for the web process. If trace storage is unready, check PostgreSQL and rerun `make migrate`. If the model is missing, verify the exact tag with `ollama list` or check the API model settings. The Phase 01 CLI `make health` checks Ollama; the Phase 02 Infrastructure screen checks whichever provider is selected.
 - **Code and API:** [FastAPI routes](../../apps/api/main.py), [workbench](../../apps/web/src/workbench.tsx), [inference adapters](../../packages/inference/runtime.py), and [trace store](../../packages/observability/store.py). The API is documented at [OpenAPI UI](http://127.0.0.1:8000/docs); key endpoints are `GET /api/health`, `GET /api/models`, `POST /api/chat`, and `GET /api/runs/{run_id}/events`. See the [chat workflow](../../docs/workflows/chat-and-traces.md).

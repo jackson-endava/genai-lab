@@ -4,6 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
+from packages.core.chat import OutputTokens
 from packages.prompts.contracts import ModelTag
 from packages.retrieval.contracts import Citation, ModelIdentity, SearchOptions
 
@@ -133,7 +134,7 @@ class ProbeRequest(BaseModel):
 
     query: str = Field(min_length=1, max_length=1200)
     model: ModelTag | None = None
-    max_tokens: int = Field(default=256, ge=16, le=2048)
+    max_tokens: OutputTokens | None = None
     retrieval: SearchOptions | None = None
 
 

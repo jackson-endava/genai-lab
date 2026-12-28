@@ -28,6 +28,12 @@ If PostgreSQL disconnects, the training worker retries with backoff. Wait for a 
 | **Approve version** and select it in **Models** | Serve an approved causal model as either a merged checkpoint or base plus LoRA. | Chat and evaluations can use the selected variant without a running training worker. Approval alone does not switch the model. |
 | **Enable Model Lab**, **Stop worker**, and **Retry** | Start managed training, release an idle worker, or rerun a failed job after correcting a dependency. | Stop does not interrupt work or stop a standalone worker. Retry uses the saved inputs. |
 
+## Limits and Defaults
+
+- **Base compatibility:** Hub training accepts compatible public text checkpoints with built-in Transformers implementations and safetensors weights. Gated models, remote code, and Ollama GGUF tags are not supported. The default Hub download cap is 256 MiB (`TRAINING_HF_MAX_MIB`); CPU is sufficient for the bundled recipes.
+- **Datasets and checkpoints:** Uploads are limited to 10 MiB, with 2-256 training examples and 2-128 separate validation examples. Checkpoints save weights, not resumable optimizer state. Retry uses the pinned input files and settings. The recipe is LoRA, not QLoRA, and small held-out fixture scores do not measure general capability.
+- **Chat serving:** Only approved causal text variants can generate replies, one turn at a time on CPU. The model's displayed **Max tokens** is a serving budget, not the training token limit; model-only and document mode can show different ceilings for the same artifact. Classifiers and ViT models remain available for export and held-out comparisons, not Chat generation.
+
 ## Local Walkthrough
 
 1. Open [Model Lab](http://127.0.0.1:5173/model-lab). Choose **Classifier** or **LoRA adapter** and a **Base source**. **Worker stopped** is normal; **Queue training** starts it automatically. An install hint means the API could not find the isolated environment's Python interpreter; check the setup above. A standalone worker can process the same jobs. **Stop worker** stops only the managed worker and only when no jobs are queued or running.
@@ -54,8 +60,6 @@ In [Models](http://127.0.0.1:5173/models), select **Trained model** (merged) or 
 - [x] Rename a registered version without changing its digest, download all three LoRA artifact formats, and exercise both approved model variants with document retrieval and governance.
 
 **API:** `POST /api/training/hub/check` accepts `kind`, `huggingface_model`, and optionally `max_tokens`; submit the returned `huggingface_revision` when queuing the checked base. `GET /api/training/artifacts/{id}` returns the model card; `PATCH` on the same path accepts `display_name`. `GET /api/training/artifacts/{id}/download/{base|adapter|trained}` serves a model ZIP. Approval and deletion require `{"confirm":true}`. `GET /api/models` lists approved compatible variants in local provider mode. `GET /api/training/ollama-models` explains installed tag compatibility, and `GET /api/training/datasets/{kind}/example` serves the recipe's JSON or image ZIP. See the [Model and Training Lab workflow](../../docs/workflows/model-and-training.md), [training package](../../packages/training/), and [worker entry point](../../apps/worker/training.py).
-
-**Limits:** Hub training supports compatible public text checkpoints with built-in Transformers implementations and safetensors weights. No Ollama GGUF, gated models, remote code, or automatic GPU setup. Both approved causal variants run one text turn at a time on CPU. Text classifiers and ViT models remain available for export and held-out comparison, not Chat generation. Small fixture scores do not measure general capability. Checkpoints save model weights, not resumable optimizer state. The recipe is LoRA, not QLoRA.
 
 **Next:** [Phase 09](../09-guardrails/README.md) teaches the input and output policy controls that apply to Chat with both installed Ollama models and approved causal variants. [Phase 10](../10-unified-observability/README.md) follows training and reload runs in Operations.
 

@@ -63,13 +63,16 @@ class CacheService:
         self.store = store
 
     async def context(self, search: SearchService | None, options: SearchOptions | None, model: ModelIdentity,
-                      device: str, max_tokens: int, default_layout: bool, prompts: PromptVersions | None = None) -> Lineage | None:
+                      device: str, max_tokens: int, default_layout: bool, prompts: PromptVersions | None = None,
+                      *, governed: bool = True) -> Lineage | None:
         namespace = namespace_for(options)
         route = "chat" if options is None else "document-selection"
         revision_route = "chat" if prompts is not None and prompts[0] is None else route
         instance, active_prompt, mode, revisions = await self.store.state(
             namespace, default_layout, revision_route, system_prompt=bool(prompts and prompts[1]),
         )
+        if not governed:
+            revisions.pop("policy:active", None)
         prompt, system = prompts if prompts is not None else (active_prompt, None)
         if options is None:
             embedding = None
@@ -107,7 +110,8 @@ class CacheService:
     async def fresh(self, search: SearchService | None, lineage: Lineage) -> bool:
         current = await self.context(search, lineage.retrieval, lineage.model, lineage.model_device,
                                      lineage.max_tokens, "rag:default-layout" in lineage.revisions,
-                                     (lineage.prompt_version_id, lineage.system_prompt_version_id))
+                                     (lineage.prompt_version_id, lineage.system_prompt_version_id),
+                                     governed="policy:active" in lineage.revisions)
         return current == lineage
 
     async def still_cached(self, entry: Entry) -> bool:
@@ -168,10 +172,11 @@ class CacheService:
 
     async def search(self, search: SearchService | None, query: str, options: SearchOptions | None, model: ModelIdentity,
                      device: str, max_tokens: int, default_layout: bool, policy_revision: int | None, prompts: PromptVersions | None) -> Lookup:
-        lineage = await self.context(search, options, model, device, max_tokens, default_layout, prompts)
+        lineage = await self.context(search, options, model, device, max_tokens, default_layout, prompts,
+                                     governed=policy_revision is not None)
         if lineage is None:
             return Lookup(Decision(verdict="miss", reason="no_current_index", namespace=namespace_for(options)))
-        if lineage.revisions["policy:active"] != policy_revision:
+        if lineage.revisions.get("policy:active") != policy_revision:
             return Lookup(Decision(verdict="bypassed", reason="policy_changed_during_lookup", namespace=lineage.namespace))
         key = exact_key(query, lineage)
         identifier = entry_id(key)

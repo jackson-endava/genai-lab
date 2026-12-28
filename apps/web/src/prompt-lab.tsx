@@ -203,7 +203,7 @@ function Trial({ name, versions, values, model, available, disabled }: {
               updateResult(item => ({ ...item, done: true, trace: { ...item.trace, run: update.value } }));
             } else if (update.kind === 'problem') throw new Error(update.value.message);
           }, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: question.trim() }], temperature: 0, max_tokens: documented ? 256 : 96,
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: question.trim() }],
               prompt_trial: { version_id: version.version_id, values: inputs },
               ...(documented ? { retrieval: documentId ? { document_id: documentId } : {} } : {}) }) });
           if (!completed) throw new Error('The model stream ended before completion.');

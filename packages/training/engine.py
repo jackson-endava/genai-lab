@@ -94,17 +94,13 @@ def classification_batch(rows: list[Example], tokenizer: TextTokenizer, recipe: 
     return dict(input_ids=tokens, attention_mask=tokens.ne(PAD), labels=labels)
 
 
-def completion_limit(recipe: Recipe) -> int:
-    return 10 if recipe.revision == "tiny-transformers-v1" else min(32, recipe.max_tokens // 2)
-
-
 def prefix(prompt: str, tokenizer: TextTokenizer, recipe: Recipe) -> list[int]:
     if isinstance(tokenizer, PreTrainedTokenizerBase):
         opening = [tokenizer.bos_token_id] if tokenizer.bos_token_id is not None else []
         ending = ids(tokenizer, "\nAnswer:")
-        budget = recipe.max_tokens - completion_limit(recipe) - len(opening) - len(ending)
+        budget = recipe.max_tokens - recipe.completion_limit - len(opening) - len(ending)
         return [*opening, *ids(tokenizer, prompt)[:max(0, budget)], *ending]
-    return [BOS, *ids(tokenizer, prompt)[:recipe.max_tokens - completion_limit(recipe) - 2], SEP]
+    return [BOS, *ids(tokenizer, prompt)[:recipe.max_tokens - recipe.completion_limit - 2], SEP]
 
 
 def target_ids(tokenizer: TextTokenizer, text: str) -> list[int]:
@@ -115,7 +111,7 @@ def generation_batch(rows: list[Example], tokenizer: TextTokenizer, recipe: Reci
     pad = tokenizer.pad_token_id if isinstance(tokenizer, PreTrainedTokenizerBase) else PAD
     eos = tokenizer.eos_token_id if isinstance(tokenizer, PreTrainedTokenizerBase) else EOS
     prefixes = [prefix(row.prompt, tokenizer, recipe) for row in rows]
-    targets = [[*target_ids(tokenizer, row.target)[:completion_limit(recipe) - 1], eos] for row in rows]
+    targets = [[*target_ids(tokenizer, row.target)[:recipe.completion_limit - 1], eos] for row in rows]
     combined = [left + right for left, right in zip(prefixes, targets)]
     tokens = padded(combined, pad, device)
     labels = padded([[-100] * len(left) + right for left, right in zip(prefixes, targets)], -100, device)
@@ -315,7 +311,7 @@ def train_hub(dataset: Dataset, recipe: Recipe, device: Device, output: Path, ch
         config.id2label = dict(enumerate(labels))
         config.label2id = {label: index for index, label in enumerate(labels)}
         config.problem_type = "single_label_classification"
-    elif tokenizer.eos_token_id is None or any(len(target_ids(tokenizer, row.target)) >= completion_limit(recipe) for row in dataset.examples):
+    elif tokenizer.eos_token_id is None or any(len(target_ids(tokenizer, row.target)) >= recipe.completion_limit for row in dataset.examples):
         raise TrainingError("hub_target_tokens", "A text LoRA base needs an EOS token and targets that fit the response token budget.", 422)
     hub_parameter_count(recipe, config)
     try:
@@ -359,7 +355,7 @@ def fit(dataset: Dataset, recipe: Recipe, device: Device, output: Path, progress
         return train_images(dataset, recipe, device, output, size, progress, candidate_started)
     tokenizer = make_tokenizer(dataset)
     if recipe.kind == "adapter" and recipe.revision != "tiny-transformers-v1" and any(
-        len(ids(tokenizer, row.target)) >= completion_limit(recipe) for row in dataset.examples
+        len(ids(tokenizer, row.target)) >= recipe.completion_limit for row in dataset.examples
     ):
         raise TrainingError("training_target_length", "A target exceeds the response token budget. Raise the token limit or shorten the targets.", 422)
     tokenizer.save(str(output / "tokenizer.json"))
@@ -396,7 +392,8 @@ def contextual_tokens(model, tokenizer: TextTokenizer, request: AdapterGeneratio
     else:
         opening, ending = [BOS], [SEP]
     window = min(2048, getattr(model.config, "max_position_embeddings", None) or request.recipe.max_tokens)
-    limit = min(request.max_tokens, window // 2, 256 if request.sources else completion_limit(request.recipe))
+    completion_limit = request.recipe.grounded_completion_limit if request.sources else request.recipe.completion_limit
+    limit = min(request.max_tokens, window // 2, completion_limit)
     budget = window - limit - len(opening) - len(ending)
     question = ids(tokenizer, f"\nQuestion: {request.prompt}" if request.sources else f"\n{request.prompt}")[:max(1, budget // 2)]
     evidence = ids(tokenizer, "".join(f"\nSource {number}: {dumps(text, ensure_ascii=False)}" for number, text in request.sources.items()))
@@ -415,7 +412,7 @@ def generate_adapter(model, tokenizer: TextTokenizer, recipe: Recipe, device: De
     if context is not None and (context.system or context.sources):
         inputs, limit = contextual_tokens(model, tokenizer, context)
     else:
-        inputs, limit = prefix(prompt, tokenizer, recipe), min(max_tokens, completion_limit(recipe))
+        inputs, limit = prefix(prompt, tokenizer, recipe), min(max_tokens, recipe.completion_limit)
     tokens = torch.tensor([inputs], device=device)
     generated = model.generate(input_ids=tokens, attention_mask=torch.ones_like(tokens),
                                max_new_tokens=limit, do_sample=temperature > 0,
@@ -463,7 +460,7 @@ def predict(model, rows: list[Example], tokenizer: TextTokenizer | None, recipe:
             measured = model(**batch)
             count = int(batch["labels"].ne(-100).sum())
             for row in batch_rows:
-                outputs.append(generate_adapter(model, tokenizer, recipe, device, row.prompt, completion_limit(recipe)).text)
+                outputs.append(generate_adapter(model, tokenizer, recipe, device, row.prompt, recipe.completion_limit).text)
         loss_total += float(measured.loss) * count
         weight += count
     if not math.isfinite(loss_total):

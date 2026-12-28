@@ -36,15 +36,21 @@ Stop any previous API and worker for this database, then run `make api` and `mak
 | **Fixed**, **Semantic**, **Parent-child** | Compare predictable overlapping windows, grouping by meaning, and smaller matches linked to broader context. | Chunk boundaries can differ; all layouts retain version and text offsets. |
 | **Document** and result count | Restrict the search to one source and control how many passages are returned. | A retired or unindexed source does not supply evidence. |
 | Dense, BM25, and RRF ranks | See how embedding similarity and lexical matches contribute to the combined ranking. | A passage can rank differently in the individual lists and the fused list. |
-| **Compare** and **Rerank** | Hold the query and scope fixed while comparing options. Reranking rescores the shortlist with a local cross-encoder. | Turn reranking off on one side to compare it with the original fused order. |
+| **Compare** and **Rerank** | Hold the query and scope fixed while comparing options. The selected local reranker rescores the shortlist. | Turn reranking off on one side to compare it with the original fused order. |
 | **Expand parents** and **Chunk inspector** | View broader context around a matched child and inspect its offsets. | Expansion supplies a parent passage when available; the child match and its lineage remain visible. |
 | **Use documents** in Chat | Generate from the selected evidence and verify citations. | Open a numbered citation to inspect the supporting span. Separate a validated generated answer from a labeled source excerpt or abstention. |
+
+## Limits and Defaults
+
+- **The index must match the embedding model.** If the embedding tag, digest, or dimensions changed, reindex the active version before searching. Changing only the reranker does not require reindexing. A requested rerank that fails reports an error instead of silently returning the original ranking.
+- **Retrieval is bounded.** Ask one specific question of at most 1,200 characters. Retrieval returns 1-8 passages, with a default of 3, not the whole library. Document Chat uses only the current question; it does not send earlier turns.
+- **A citation is not a guarantee.** Generation needs supporting evidence and enough output budget. Unsupported or incomplete generation can yield a labeled source excerpt; with no suitable evidence, Chat abstains. Open the citations to verify important claims, and check the **Retrieval** or **Grounding** span when the result is unexpected.
 
 ## Local Walkthrough
 
 1. In **Knowledge Base**, upload the study note and click **Run**. In the job trace, check **Chunk**, **Embed**, **Stage index**, **Verify index**, then **Activate**. If the note already has a parsed-only version, select the source, click **Reindex active version**, then **Run**. Expect three layouts under **Retrieval indexes** with the same document version.
 2. In **Retrieval Lab**, verify **Embedding model** shows `all-minilm:22m`. Ask `How do Amazon Bedrock Knowledge Bases use a vector store?` and select the note under **Document**. Turn on **Compare**. Use **Parent-child** and **Expand parents** on both sides. If you selected a reranker in Models, turn **Rerank** off in A and on in B; otherwise compare two chunk layouts. Inspect the dense, BM25, RRF, and final ranks, plus any rerank scores. Open **Run metadata** for timings, model revisions, and index IDs. **Chunk inspector** shows the page or section, offsets, and estimated token counts.
-3. In **Chat & traces**, check **Use documents** and, if available, **Rerank**. Keep the seeded prompt defaults; this exercise does not require creating templates. Ask `How do Amazon Bedrock Knowledge Bases use a vector store?` and follow the trace as described below.
+3. In **Chat & traces**, check **Use documents** and, if available, **Rerank**. Keep **Use system prompt** on with the seeded defaults, and turn off **Use cache** to see retrieval on each request. Ask `How do Amazon Bedrock Knowledge Bases use a vector store?` and follow the trace as described below.
 4. Upload edited bytes under the same filename. Confirm the new version is active and only the revised excerpts appear in search. Delete the study note via **Delete source**, then **Run**. Ask again with **Use documents** on. With no other supporting source, chat abstains and **Generation** is skipped.
 
 Use a disposable source for the replacement and deletion exercise.
@@ -58,8 +64,6 @@ Use a disposable source for the replacement and deletion exercise.
 **Exit checklist:** The three layouts retain provenance; rerank-on and rerank-off return real scores; a Bedrock citation matches the active artifact; replacement and deletion exclude stale versions. See the [Retrieval Lab workflow](../../docs/workflows/retrieval-lab.md) for the routes and failure handling. Owners: [retrieval](../../packages/retrieval/) and [documents](../../packages/documents/).
 
 **API:** `POST /api/retrieval/search` returns a ranked result without calling the generator. `POST /api/retrieval/compare` runs two retrieval configurations. `GET /api/retrieval/indexes/{index_id}/chunks` inspects stored passages. To see the generator and grounding stages, use `POST /api/chat` with retrieval enabled.
-
-**Limits:** Grounded generation uses a small shortlist of passages, not the entire library. Citation and evidence checks reduce unsupported answers but cannot guarantee every inference is correct; open citations to verify important claims. Use a single, specific question; previous conversation is not supplied in document mode. Scanned PDFs require OCR outside the lab.
 
 **Next:** [Phase 05](../05-prompt-lifecycle/README.md) explains Chat's prompt controls and how to revise the templates used with retrieved evidence. Before the bundled [Phase 06 RAG evaluation](../06-evaluations/README.md), restore exactly one active, unmodified copy of the study note; the dataset locates it by content, not filename. Leave `CACHE_ENABLED=0` until [Phase 07](../07-semantic-cache/README.md) so this walkthrough shows retrieval on each request.
 

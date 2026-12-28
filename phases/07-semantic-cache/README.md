@@ -31,6 +31,13 @@ The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revis
 | **Invalidate document cache** / **Invalidate model cache** | Advances the selected scope's revision and makes its earlier answers ineligible. | Use the narrow scope you intend to change. Check **Invalidations**, then look up the old question again. |
 | **Entries** and **Invalidations** | Inspect reuse and cleanup history. | Deleting one entry removes that answer. Hiding an invalidation row never reverses the revision. |
 
+## Limits and Defaults
+
+- **Temperature must be `0`.** Cache Lab uses `0` automatically. In Chat, **Use cache** is available only for local generators that support `0`, and turning it on sets and locks the Temperature field to `0`. Turn it off to use a different temperature. An API request with a nonzero effective temperature bypasses the cache.
+- **Governance is independent in Chat.** Turning **Use governance** off does not disable caching. Governed and ungoverned entries are kept separate, and the cache's sensitivity and citation checks still apply with governance off.
+- **Not every reply can warm the cache.** Use a standalone question. A model-only reply that stops at the token limit is not stored; raise the budget and generate again. RAG needs a validated generated answer with current citations. Abstentions, extractive fallbacks, prompt trials, and evaluations do not seed the cache.
+- **Keep the same scope and settings when checking a hit.** The model, output budget, prompt versions, and document scope affect reuse. Semantic matching also needs embeddings and a recognized equivalent question; similarity alone is not enough. See the [Cache Lab workflow](../../docs/workflows/cache-lab.md) for all eligibility rules.
+
 ## Local Walkthrough
 
 1. Open [Cache Lab](http://127.0.0.1:5173/cache-lab) and choose **Model only** as the answer source. For the default question `What does AWS Bedrock mean?`, **Lookup only** on an empty cache reports a miss without generating anything. Use **Ask with cache** to generate an eligible reply. If the completion reason reports a token limit, increase **Max output tokens** and ask again. Keep the same budget for lookup. Look up the same question for an **Exact hit**, then `What is AWS Bedrock?` for a **Semantic hit** when the embedding service is configured. Both return the saved reply without citations. A model-only hit reuses an answer; it does not fact-check it.
@@ -41,12 +48,12 @@ The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revis
 
 ## Use in Chat and Traces
 
-1. After starting the API with `CACHE_ENABLED=1`, open [Chat](http://127.0.0.1:5173/chat) with a local generator and **Use cache** on. Keep **Use governance** on: caching uses the seeded policy, and you do not need to configure rules yet. Cached requests are independent questions at temperature `0`.
+1. After starting the API with `CACHE_ENABLED=1`, open [Chat](http://127.0.0.1:5173/chat) with a local generator and **Use cache** on. Check that the Temperature field shows `0`. Leave **Use governance** on to see policy checks in the trace, or turn it off to try the separate cache scope.
 2. Ask a standalone question, then repeat it without changing the model, active prompts, or output budget. The first eligible answer can be stored; the repeat can show **Exact hit** in the **Cache** span, with a link to the origin run and **Generation** skipped. A **Miss** or **Bypass** shows why reuse was not possible.
 3. For library RAG, turn on **Use documents** and keep **Use system prompt** on. Ask a question your indexed documents answer, then repeat it. A hit retains the original citations and skips retrieval as well as generation. Chat's all-library entries are separate from Cache Lab's single-document entries and from model-only answers, so warm each scope where you want to try reuse.
 4. Turn off **Use cache** to compare temperatures, send previous model-only turns with Ollama, or avoid storing a new answer. A **Lookup only** request in Cache Lab never generates or stores an answer.
 
-**Bypass and cleanup:** Active compatible indexes do not need source approval. The cache still checks governance, sensitivity patterns, and current citations. Turn off caching for questions or sources whose answers should not be retained. In **Cache activity**, **Entries** has a confirmed delete for one cached answer; **Invalidations** removes a row from history without undoing it.
+**Privacy and cleanup:** Active compatible indexes do not need source approval. Turn off caching for questions or sources whose answers should not be retained. In **Cache activity**, **Entries** has a confirmed delete for one cached answer; **Invalidations** removes a row from history without undoing it.
 
 **API:** `POST /api/cache/lookup` is read-only lookup; generate an answer via `POST /api/chat` with cache requested. `GET /api/cache/stats` reports activity. See [Cache Lab](../../docs/workflows/cache-lab.md) for what makes an entry eligible and why a request might bypass reuse.
 
@@ -57,8 +64,6 @@ The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revis
 - [x] Redis TTL expiry, manual invalidation replay, and normal RAG with Redis unavailable were exercised locally.
 - [x] The labeled fixture audit measured observed reuse correctness without silently counting unreviewed traffic as correct.
 - [x] Model-only and single-document lookups returned their own saved answers, including an indexed upload outside the former allowlist. Invalidating one namespace left the other usable.
-
-**Limits:** Phase 07 caches eligible governed single-turn local answers. RAG additionally requires a validated generated answer with current citations. Similarity plus a narrow question-frame rule is not general paraphrase understanding. Trials, evaluations, fallback excerpts, and requests rejected by sensitivity checks do not seed the cache. See the [Cache Lab workflow](../../docs/workflows/cache-lab.md), [cache implementation](../../packages/caching/), and [API routes](../../apps/api/cache.py) for scope, limits, and error handling.
 
 **Next:** [Phase 08](../08-fine-tuning/README.md) adds approved model variants with distinct cache keys. [Phase 09](../09-guardrails/README.md) shows how activating a new policy revision prevents reuse of answers checked by the prior policy.
 

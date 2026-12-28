@@ -44,8 +44,8 @@ class Snapshot(BaseModel):
     provider: Provider
     model: str
     model_version: str | None = None
-    temperature: float
-    max_tokens: int
+    temperature: float | None
+    max_tokens: int | None
     device: Literal["auto", "cpu", "cuda"]
     retrieval: SearchOptions | None = None
     prompt_version: str | None = None
@@ -62,6 +62,7 @@ class Snapshot(BaseModel):
     def replay_supported(self) -> bool:
         primary = self.prompt or (self.system_prompt if self.retrieval is not None else None)
         return (self.provider == "local" and self.replay_of is None and bool(self.model_version and self.policy)
+            and self.max_tokens is not None and self.temperature is not None
             and primary is not None and primary.source != "trial"
                 and (self.system_prompt is None or self.system_prompt.source != "trial"))
 

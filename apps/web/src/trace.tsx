@@ -275,8 +275,8 @@ export function TracePane({ trace, busy, retrieving, loading, error, onOpen }: {
             <dt>Input tokens</dt><dd>{current.usage?.input_tokens ?? 'Not reported'}</dd>
             <dt>Output tokens</dt><dd>{current.usage?.output_tokens ?? 'Not reported'}</dd>
             {snapshot && <>
-              <dt>Temperature</dt><dd>{snapshot.temperature}</dd>
-              <dt>Max tokens</dt><dd>{snapshot.max_tokens}</dd>
+              <dt>Temperature</dt><dd>{snapshot.temperature ?? 'Not resolved'}</dd>
+              <dt>Max tokens</dt><dd>{snapshot.max_tokens ?? 'Not resolved'}</dd>
             </>}
           </>}
           {current.problem && <><dt>Error code</dt><dd>{current.problem.code}</dd></>}
@@ -294,7 +294,7 @@ export function TracePane({ trace, busy, retrieving, loading, error, onOpen }: {
         <dt>Request ID</dt><dd>{run.request_id}</dd><dt>Schema</dt><dd>v{run.schema_version}</dd>
         <dt>Provider</dt><dd>{run.config_snapshot.model.startsWith('trained:') ? 'Local Transformers' : run.config_snapshot.provider === 'local' ? 'Ollama' : 'Model API'}</dd>
         <dt>Model</dt><dd>{run.config_snapshot.model}</dd><dt>Model version</dt><dd>{run.config_snapshot.model_version ?? 'Not reported'}</dd>
-        <dt>Temperature</dt><dd>{run.config_snapshot.temperature}</dd><dt>Max tokens</dt><dd>{run.config_snapshot.max_tokens}</dd>
+        <dt>Temperature</dt><dd>{run.config_snapshot.temperature ?? 'Not resolved'}</dd><dt>Max tokens</dt><dd>{run.config_snapshot.max_tokens ?? 'Not resolved'}</dd>
         <dt>Device setting</dt><dd>{run.config_snapshot.device}</dd>
         {snapshot?.retrieval && <><dt>Chunk layout</dt><dd>{chunkModes[snapshot.retrieval.mode]}</dd>
           <dt>Rerank</dt><dd>{snapshot.retrieval.rerank ? 'On' : 'Off'}</dd></>}

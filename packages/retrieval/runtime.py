@@ -7,7 +7,7 @@ import httpx
 from packages.core.settings import number
 from packages.documents.files import DocumentError, digest
 from packages.inference.config import checked_url
-from packages.inference.runtime import ModelError, ollama_roles
+from packages.inference.runtime import ModelError, ollama_roles, provider_http_failure
 from packages.retrieval.contracts import ModelIdentity
 
 
@@ -49,14 +49,19 @@ class RetrievalRuntime:
             response = await self.client.request(method, base + path, **kwargs)
             if missing and response.status_code == 404:
                 return None
-            if service == "embedding" and response.status_code == 400:
-                raise DocumentError("embedding_input", "Ollama rejected an embedding input. Use a model with a sufficient context window.", 422)
             response.raise_for_status()
             result = response.json()
             if isinstance(result, dict):
                 return result
         except httpx.HTTPStatusError as error:
+            if service == "embedding":
+                status = error.response.status_code
+                problem = provider_http_failure(status, error.response.content)
+                code = "embedding_input" if status == 400 else "embedding_http"
+                raise DocumentError(code, f"Embedding failed. {problem}", 422 if status == 400 else 503) from None
             raise DocumentError(f"{service}_http", f"The local {service} service returned HTTP {error.response.status_code}.", 503) from None
+        except httpx.TimeoutException:
+            raise DocumentError(f"{service}_unavailable", f"The local {service} service timed out. Check the runtime and retry.", 503) from None
         except (httpx.RequestError, ValueError):
             pass
         raise DocumentError(f"{service}_unavailable", f"The local {service} service is unavailable or returned invalid data.", 503)

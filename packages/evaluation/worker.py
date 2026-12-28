@@ -71,7 +71,9 @@ class EvaluationWorker:
         if not model.version:
             raise EvaluationError("evaluation_model_digest", "The local model did not report a digest. Evaluation cannot pin the model.", 503)
         snapshot = FrozenConfig(model=ModelIdentity(name=model.name, digest=model.version), device=chat.model_device(model.name),
-                                temperature=settings.temperature, max_tokens=settings.max_tokens,
+                                temperature=model.generation_temperature(settings.temperature, deterministic=True),
+                                max_tokens=model.generation_budget(settings.max_tokens, fallback=192, fallback_maximum=512,
+                                                                   grounded=dataset.route == "document-selection"),
                                 repetitions=settings.repetitions, scorer_version=SCORER_VERSION, policy=policy.stamp)
         if dataset.route == "chat":
             return snapshot
@@ -172,7 +174,7 @@ class EvaluationWorker:
 
         if not done and problem is None:
             problem = Problem(code="evaluation_stream", message="The chat run ended without completing.")
-        if amount > OUTPUT_LIMIT:
+        if problem is None and amount > OUTPUT_LIMIT:
             problem = Problem(code="evaluation_output_limit", message="The response exceeded the evaluation output limit.")
         output = "".join(chunks)
         citations = grounded.citations if grounded is not None else []

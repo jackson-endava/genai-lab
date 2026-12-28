@@ -23,6 +23,12 @@ Relative paths start at the project root. Use separate directories for the inbox
 
 After a temporary PostgreSQL disconnect, the worker retries with backoff and reacquires its database lock. If it exits, the API can start another worker to resume saved document jobs unless manual mode is configured. If no worker can start, check `make health`, `make migrate`, and the API or standalone worker terminal. A failed job records where processing stopped; retry after correcting the reported problem.
 
+## Limits and Defaults
+
+- **File limits:** PDF, TXT, and Markdown files up to 10 MiB each; up to 200 pages per PDF and one million extracted characters per file. Use a PDF with selectable text or run OCR outside the lab first. The parser does not perform OCR.
+- **Inbox scope:** The scanner checks at most 256 direct entries and does not descend into subdirectories or follow symlinks. Continuous scanning requires the standalone worker; the on-demand worker handles saved jobs, not folder watching.
+- **Parsing is not indexing.** With no embedding model configured, a successful job makes text and versions available in Knowledge Base, not evidence in Chat. Build the active version's index in [Phase 04](../04-advanced-rag/README.md#local-walkthrough).
+
 ## Choose a Source Action
 
 | Action | Use it when | What changes |
@@ -55,9 +61,7 @@ After a temporary PostgreSQL disconnect, the worker retries with backoff and rea
 
 **API and code:** `POST /api/documents/upload` queues bytes, `POST /api/documents/sync` queues a scan, and `GET /api/documents/sync-runs/{run_id}/events` follows job progress. For exact request fields and idempotency requirements, see [Knowledge Base workflow](../../docs/workflows/knowledge-base.md) and [OpenAPI UI](http://127.0.0.1:8000/docs). Owners: [API routes](../../apps/api/documents.py), [worker](../../packages/documents/worker.py), and [web view](../../apps/web/src/knowledge.tsx). See the [storage and job decision](../../docs/adr/0002-document-jobs-local-artifacts.md) for rollback and history.
 
-**Limits:** Up to 10 MiB per file, 200 pages per PDF, one million extracted characters, and 256 direct entries in the inbox. No recursive scans, symlink reads, or OCR. This phase parses and versions files without an embedding model.
-
-**Next:** [Phase 04](../04-advanced-rag/README.md) can index these same active document versions without another upload. A parsed document is not yet searchable in Chat; build its index before using it as evidence.
+**Next:** [Phase 04](../04-advanced-rag/README.md) can index these same active document versions without another upload.
 
 ## Coding
 

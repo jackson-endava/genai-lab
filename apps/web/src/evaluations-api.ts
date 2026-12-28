@@ -27,15 +27,15 @@ export async function readEvaluationCases(file: File): Promise<unknown[]> {
   }
   return cases;
 }
-export type EvaluationSettings = { model: string | null; temperature: number; max_tokens: number; repetitions: number; rerank: boolean;
+export type EvaluationSettings = { model: string | null; temperature?: number | null; max_tokens?: number | null; repetitions: number; rerank: boolean;
   document_scope?: { document_id: string | null } | null;
   system_prompts?: { baseline_version_id: string | null; candidate_version_id: string | null } | null };
 export type CreateEvaluation = {
   dataset_version_id: string; baseline_version_id: string; candidate_version_id: string; settings: EvaluationSettings;
 };
 type Identity = { name: string; digest: string };
-export type EvaluationSnapshot = Omit<EvaluationSettings, 'model' | 'rerank'> & {
-  model: Identity; seed: number; device: string; scorer_version: string;
+export type EvaluationSnapshot = Omit<EvaluationSettings, 'model' | 'rerank' | 'temperature' | 'max_tokens'> & {
+  model: Identity; temperature: number; max_tokens: number; seed: number; device: string; scorer_version: string;
   policy?: PolicyStamp | null;
   retrieval: SearchOptions | null; embedding: Identity | null; embedding_device: string | null; reranker: Identity | null;
   indexes: Record<string, string>; grounding_version: string | null; retrieval_version: string | null;

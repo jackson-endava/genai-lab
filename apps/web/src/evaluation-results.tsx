@@ -128,6 +128,9 @@ export function EvaluationResults({ detail, recent, retrying, onRetry }: {
   const selected = visible.find(item => `${item.case_key}:${item.repetition}` === picked) ?? visible[0];
   const caseInfo = selected ? dataset.cases.find(item => item.key === selected.case_key) : undefined;
   const progress = run.status === 'running' || run.status === 'queued';
+  const failedPair = run.problem?.code === 'evaluation_case_error'
+    ? pairs.find(pair => pair.baseline.problem || pair.candidate.problem) : undefined;
+  const failure = failedPair?.baseline.problem ?? failedPair?.candidate.problem;
   const system = run.request.settings.system_prompts;
   return <div className="evaluation-detail">
     <section className="surface" aria-label="Evaluation overview">
@@ -144,7 +147,9 @@ export function EvaluationResults({ detail, recent, retrying, onRetry }: {
         </div>
         <p className="quiet" role="status">{run.completed_pairs} of {run.total_pairs} pairs recorded</p>
         {progress && <progress className="evaluation-progress" value={run.completed_pairs} max={run.total_pairs} aria-label="Evaluation progress" />}
-        {run.problem && <EvaluationIssue message={run.problem.message} />}
+        {run.problem && <EvaluationIssue message={failedPair && failure
+          ? `${failedPair.case_key} (${failedPair.baseline.problem ? 'baseline' : 'candidate'}): ${failure.message}`
+          : run.problem.message} />}
         <dl className="evaluation-metrics">
           <div><dt>Baseline passes</dt><dd>{run.baseline_passes}</dd></div><div><dt>Candidate passes</dt><dd>{run.candidate_passes}</dd></div>
           <div><dt>Regressions</dt><dd className={run.regressions ? 'evaluation-regression' : undefined}>{run.regressions}</dd></div>

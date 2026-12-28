@@ -25,6 +25,12 @@ The [migration](../../infra/migrations/0006_prompt_lifecycle.sql) seeds Chat and
 
 Choose **Chat** to edit System guidance or **Document selection** to edit the optional RAG/User guidance. In document Chat, the active System prompt remains required; the built-in evidence and citation rules are independent of the Document template.
 
+## Limits and Defaults
+
+- **Trial sampling:** **Run both versions** uses the selected local model at its lowest supported temperature (usually `0`) and the [model's default output budget](../02-local-inference-and-ui/README.md#limits-and-defaults). If a trial fails, check its error and confirm the model is available and allowed by that prompt version's model tags.
+- **Trial inputs:** Declare every template variable with its type. Empty trial fields use the version's saved defaults, not empty strings. **Compare** only renders the templates. **Run both versions** generates replies but does not score them or freeze the document corpus; keep the indexed source unchanged between trials or use [Phase 06](../06-evaluations/README.md) to compare frozen evidence.
+- **Approval is tied to the active revision.** If the active version changes before promotion, refresh and review against the new baseline. A saved trial or a passing evaluation does not authorize promotion.
+
 ## Local Walkthrough
 
 1. Pick **Chat** or **Document selection** in [Prompt Lab](http://127.0.0.1:5173/prompt-lab). In **Edit new version**, click **Load AWS example** or paste the template and schema below. The example fills the editor without saving or activating anything. Owner and change note are required; leave model tags blank to use any selected model.
@@ -78,7 +84,7 @@ Use `AWS document answer guidance` for the change note. Try `service names liste
 - [x] Local model runs record the exact version in live and reopened traces. Approval, promotion, rollback, and stale approval rejection were verified on disposable services.
 - [x] Candidate submission writes a durable evaluation request with both version IDs, unless opted out. No score or evaluation run is shown before it exists.
 
-**Code and API:** [Prompt registry](../../packages/prompts/), [registry routes](../../apps/api/prompts.py), and the [Prompt Lab workflow](../../docs/workflows/prompt-lab.md). **Limits:** Trials are manual model runs, not scored evaluations, and do not freeze the retrieval corpus between runs.
+**Code and API:** [Prompt registry](../../packages/prompts/), [registry routes](../../apps/api/prompts.py), and the [Prompt Lab workflow](../../docs/workflows/prompt-lab.md).
 
 **Next:** [Phase 06](../06-evaluations/README.md) consumes the optional evaluation request recorded on a candidate submission and scores it against the pinned baseline. Check **Request evaluation** when following that exercise.
 

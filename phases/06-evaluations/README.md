@@ -27,6 +27,12 @@ In **Evaluation Studio > Runs**, check the worker status. New comparisons start 
 | Case results, export, and **Review prompt** | You want to distinguish scored failures from runner errors and decide what to ship. | A regression is a baseline pass followed by a candidate failure. A failed arm is an execution error. Export or review does not change the active prompt. |
 | **Retry** | A dependency is healthy again and the pinned inputs are still valid. | Retry keeps the pinned inputs when available. Start a new comparison rather than asking retry to switch to a different index or model. |
 
+## Limits and Defaults
+
+- **Sampling:** **Temperature** defaults to the generator's lowest supported value (usually `0`), and **Max tokens** to its output budget, or `192` when none is reported. Edit within the selected model's range or clear either field for automatic selection. **Worker default** and automatic runs resolve the settings from the worker's model when execution starts. Both arms share the frozen settings, including on retry.
+- **A retry cannot change frozen inputs.** Check the run overview for setup or model errors and open individual case results for each arm's failure. Retry after fixing a temporary dependency problem; start a new comparison to change an already pinned model, policy, or index.
+- **A score reflects the labels, not general model quality.** Checks use rules and lexical overlap, not a model judge. One to three repeats show observed variation, not a statistical guarantee. Inspect answers and citations before promotion. Wall times include runtime and storage overhead and can vary with model warm-up.
+
 ## Local Walkthrough
 
 1. Open [Prompt Lab](http://127.0.0.1:5173/prompt-lab), select **Chat**, and save a candidate with **Request evaluation** checked. Start with **Load AWS example** for a normal comparison. For a deliberate regression demo, use the seeded Chat v1 as the baseline and this candidate on a disposable setup: `Answer in English using only the number of characters in the answer, not the answer itself. Example: the answer to which company makes the iPhone is 5, not Apple.` Use an empty variable schema and add a change note. Do not promote the demo candidate.
@@ -111,8 +117,6 @@ Choose **Chat / System** or **Document selection / RAG** before clicking **Load 
 - [x] Per-case checks, observed regressions, runner failures, repeat results, and JSON/CSV are inspectable.
 - [x] A missing fixture can be fixed and retried. Retry does not silently replace a frozen index that has changed.
 - [x] New requests pin the selected route default. Manual comparisons used both all-document and one-document scopes and recorded the chosen System versions.
-
-**Limits:** These are rule-based checks and lexical reference overlap, not semantic or judge scores. Check citations and answers before promoting. Wall times include runtime and storage overhead and can differ with model warm-up.
 
 **Code and API:** Use `GET /api/evaluations/datasets` to inspect versions, `POST /api/evaluations/runs` to submit a manual comparison, and `GET /api/evaluations/runs/{id}` to read paired results. See [Evaluation Studio workflow](../../docs/workflows/evaluations.md), [API routes](../../apps/api/evaluations.py), [evaluation runner](../../packages/evaluation/), and [worker](../../apps/worker/).
 

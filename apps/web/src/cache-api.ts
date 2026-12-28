@@ -24,7 +24,7 @@ export type CacheStats = {
   exact_hits: number; semantic_hits: number; misses: number; bypasses: number; entries: CacheEntry[]; invalidations: Invalidation[];
   recent: { run_id: string; timestamp: string; duration_ms: number | null; decision: CacheDecision }[]; error: string | null;
 };
-export type CacheProbe = { query: string; model?: string; max_tokens: number; retrieval?: Partial<SearchOptions> };
+export type CacheProbe = { query: string; model?: string; max_tokens?: number; retrieval?: Partial<SearchOptions> };
 export type CacheAudit = {
   hits: number; false_hits: number; false_hit_rate: number | null;
   cases: { expected_reuse: boolean; reused: boolean; correct: boolean; decision: CacheDecision }[];

@@ -10,6 +10,6 @@
 
 **Decision:** Confirmed per-entry removal deletes the Redis response first and cleans the corresponding Qdrant candidate. Removing an invalidation from the UI hides only its history record, preserving both the monotonic revision and idempotent replay.
 
-**Consequences:** Recognized paraphrases can skip inference, but broader rewording is intentionally a miss. The cache reports real scoped outcomes and offers labeled false-hit measurement. [Phase 09](../../phases/09-guardrails/README.md) binds entries to the active policy revision. The cache has no multi-user sharing or general intent classifier.
+**Consequences:** Recognized paraphrases can skip inference, but broader rewording is intentionally a miss. The cache reports real scoped outcomes and offers labeled false-hit measurement. [Phase 09](../../phases/09-guardrails/README.md) binds governed entries to the active policy revision. Chat may cache independently of governance; entries created with governance off omit the policy revision and cannot be reused in governed mode. Both modes keep sensitivity and citation checks. The cache has no multi-user sharing or general intent classifier.
 
 **Apply this decision:** Use [Cache Lab](../workflows/cache-lab.md) to generate an eligible reply, then look it up with the same model, prompt, scope, and budget. Compare a repeat, a supported paraphrase, and a question with a changed qualifier. When you need to retire earlier answers, invalidate the narrowest applicable scope; hiding a history row does not undo that invalidation.

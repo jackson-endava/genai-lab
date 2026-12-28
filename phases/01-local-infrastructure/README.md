@@ -38,9 +38,15 @@ sudo apt install python3 python3-venv
 	The `docker` group grants root-level privileges. Run `docker info` and the Make commands from the new shell. You do not need to install PostgreSQL, Qdrant, or Redis on the host.
 - Install [Ollama for Linux](https://docs.ollama.com/linux). Internet access is needed for initial tool, image, and model downloads, but no paid account is required.
 
+## Limits and Defaults
+
+- **Readiness is not inference.** `make health` checks the stores and whether Ollama lists the exact configured tag. It does not load the model, send a prompt, or check a remote provider. Compose does not start or stop native Ollama.
+- **An existing setup is preserved.** `make bootstrap` does not fill or replace values in an existing `.env`. PostgreSQL initializes its database and login only on an empty volume, so changing credentials in `.env` does not update an existing login.
+- **Use free loopback ports.** If a store port is busy, set `POSTGRES_PORT`, `QDRANT_PORT`, or `REDIS_PORT` in the root `.env` before running `make up`.
+
 ## Configure and Run
 
-1. In the directory containing the [Makefile](../../Makefile), run `make bootstrap`. It checks prerequisites without installing packages and creates an ignored `.env` in that directory with a random local database password. Resolve any reported prerequisites and rerun. If `.env` already exists, bootstrap does not fill or replace any values.
+1. In the directory containing the [Makefile](../../Makefile), run `make bootstrap`. It checks prerequisites without installing packages and creates an ignored `.env` in that directory with a random local database password when needed. Resolve any reported prerequisites and rerun.
 2. Start `ollama serve` in a separate terminal if Ollama is not already running. Run `ollama list` and choose an installed tag. If you need the starter model, run `ollama pull qwen2.5:0.5b`, then run `ollama list` again to confirm the exact tag.
 3. Before starting the databases, edit the **project-root `.env`**. Keep the generated `POSTGRES_PASSWORD`. If you brought an existing `.env`, check it against the [template](../../.env.example) and set a private random password if it is missing. For the starter model on Ollama's default port, set:
 
@@ -56,7 +62,7 @@ sudo apt install python3 python3-venv
 
 Use `make bootstrap` after installing prerequisites, `make up` to start or restore the stores, and `make health` to diagnose them without changing anything. Use `make down` for a normal stop, not to reset the lab.
 
-**Troubleshooting:** If the stores report healthy but `make health` prints `NOT READY Ollama: set LOCAL_MODEL_NAME and LOCAL_MODEL_BASE_URL in .env.`, one or both settings are empty. Set both values in the root `.env`, confirm Ollama is running and the tag appears in `ollama list`, then rerun `make health`. If a store port is busy, change `POSTGRES_PORT`, `QDRANT_PORT`, or `REDIS_PORT` in `.env`. PostgreSQL initializes its database and login only when the volume is empty; changing environment credentials does not reset an existing database. Keep `.env` private, and do not delete data just to resolve an authentication mismatch.
+**Troubleshooting:** If the stores report healthy but `make health` prints `NOT READY Ollama: set LOCAL_MODEL_NAME and LOCAL_MODEL_BASE_URL in .env.`, one or both settings are empty. Set both values in the root `.env`, confirm Ollama is running and the tag appears in `ollama list`, then rerun `make health`. Keep `.env` private, and do not delete data just to resolve an authentication mismatch.
 
 **Exit checklist:**
 
@@ -64,8 +70,6 @@ Use `make bootstrap` after installing prerequisites, `make up` to start or resto
 - [x] Verify real store readiness and persistence, and that Ollama reports the installed tag and rejects an absent tag.
 - [x] Run the local commands directly and inspect the startup, health, and restart results.
 - [x] Run the full sequence from a fresh workspace on Ubuntu with prerequisites installed, no existing `.env`, and empty volumes. Record the result in [implementation status](../../IMPLEMENTATION_STATUS.md).
-
-**Known limitations:** Model discovery confirms the tag exists; it does not load it, run inference, or select a remote provider.
 
 **Next:** [Phase 02](../02-local-inference-and-ui/README.md#run-and-inspect) uses these stores and the installed chat model to serve Chat and the Infrastructure screen. [Phase 04](../04-advanced-rag/README.md#set-up) adds an Ollama embedding tag (`all-minilm:22m`) and optional reranking. Neither is needed for `make health`.
 

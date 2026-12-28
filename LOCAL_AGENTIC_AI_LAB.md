@@ -102,6 +102,8 @@ MODEL_MAX_CONCURRENT=1
 
 **Note:** Blank `LOCAL_MODEL_NAME` means local is *not configured*. The `.env.example` is intentionally safe and must not accidentally select a model. Phase 1 documents available small model tags and lets the learner choose one explicitly in `.env`. Demonstrate local selection and missing or unavailable model configuration by running the app. Describe API-only, forced modes, and local precedence; only run a real API request when an optional provider is explicitly configured. The UI should display selected provider/model, health, and meaningful errors without exposing credentials.
 
+Use the selected generator's reported temperature and output-token bounds in Chat sampling settings. Let learners edit either default within the supported range. Use documented lab defaults when limits are unavailable, and use reported context only as a fallback for local models without separate output metadata. Save the resolved settings with cache lineage, traces, and evaluation snapshots so a later model default does not change an existing run.
+
 **Model-specific services:** Embeddings, reranking, and training remain local by default, independently configured, and should have explicit health checks. Do not infer that setting a remote generation API key enables those services.
 
 ## 5. System architecture

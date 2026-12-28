@@ -4,12 +4,12 @@ Start with [Phase 01](phases/01-local-infrastructure/README.md) and work through
 
 Run the commands from the same project root and keep configuration in its root `.env`. Use a phase guide to learn the feature and see an expected result or the [workflow index](WORKFLOWS.md) to look up a particular action later. Optional components are enabled only by the phases that need them.
 
-The workbench ships all phases together, so it may show controls you have not configured or learned yet. Each walkthrough covers the feature introduced in that phase. Follow its **Use in Chat and Traces** section where applicable, and use **Next** for connections that come later.
+The workbench ships all phases together, so it may show controls you have not configured or learned yet. Each walkthrough covers the feature introduced in that phase. Check **Limits and Defaults** in each guide for settings that affect the exercise. Follow **Use in Chat and Traces** where applicable, and use **Next** for connections that come later.
 
 | Phase | Requires | Status | Exit evidence |
 | --- | --- | --- | --- |
 | [01 Local Infrastructure](phases/01-local-infrastructure/README.md) | Ubuntu | `verified` | Fresh setup passed bootstrap, database and model health checks, and restart persistence. |
-| [02 Local Inference and UI](phases/02-local-inference-and-ui/README.md) | 01 | `verified` | The local API streamed a real Ollama response, returned its saved trace, and reported role-based model availability and load state; missing configuration fails clearly. |
+| [02 Local Inference and UI](phases/02-local-inference-and-ui/README.md) | 01 | `verified` | The local API streamed and saved a real Ollama response, reported model availability and load state, and saved model-derived or explicit output budgets. Missing configuration fails clearly. |
 | [03 Document Sync](phases/03-document-sync/README.md) | 02 | `verified` | A real worker parsed uploads and inbox edits, retained the active version on failure, and persisted retry and deletion history. A saved upload also completed with the on-demand worker. |
 | [04 Advanced RAG](phases/04-advanced-rag/README.md) | 03 | `verified` | A pulled Ollama chat tag loaded through Models and directly reranked indexed passages. Sourced generation and exact citation offsets passed; replacement, deletion, and purge excluded stale versions. |
 | [05 Prompt Lifecycle](phases/05-prompt-lifecycle/README.md) | 04 | `verified` | Local checks covered prompt comparison, pinned traces, promotion, rollback, and RAG with the System prompt alone. |

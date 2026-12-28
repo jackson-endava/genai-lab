@@ -3,12 +3,13 @@ import { Activity, ArrowUp, BookOpen, CircleAlert, ClipboardList, Cpu, Database,
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
 import { catalog, health, messageOf, savedRun, stream } from './api';
-import type { Catalog, Health, Message, Model, Provider, Sampling } from './api';
+import type { Catalog, Health, Message, Model, Provider } from './api';
 import { sourceUrl } from './documents-api';
 import { GovernanceStudio, policyStages } from './governance';
 import { actionLabels } from './policies-api';
 import { retrievalSettings } from './retrieval-api';
 import type { GroundedResult, RetrievalSettings } from './retrieval-api';
+import { useOutputTokens, useTemperature } from './sampling';
 import { emptyTrace, TracePane, TraceState, withSpan } from './trace';
 import type { RunTrace } from './trace';
 
@@ -35,7 +36,6 @@ const GOVERNANCE = '/governance';
 const guides = { [CHAT]: 'chat-and-traces', [MODELS]: 'model-and-training', [KNOWLEDGE]: 'knowledge-base',
   [RETRIEVAL]: 'retrieval-lab', [PROMPTS]: 'prompt-lab', [EVALUATIONS]: 'evaluations', [CACHE]: 'cache-lab',
   [TRAINING]: 'model-and-training', [GOVERNANCE]: 'governance', [OPERATIONS]: 'operations', [INFRA]: 'infrastructure' };
-const DEFAULT_SAMPLING: Sampling = { temperature: 0.3, max_tokens: 256 };
 const serviceLabels: Record<string, string> = {
   api: 'FastAPI', postgres: 'PostgreSQL', qdrant: 'Qdrant', redis: 'Redis', model: 'Model provider',
   embeddings: 'Local embeddings', reranker: 'Local reranker', prompts: 'Prompt registry', evaluations: 'Evaluation registry', policies: 'Policy registry',
@@ -48,7 +48,7 @@ function currentPath(): keyof typeof guides {
 function providerLabel(provider: Catalog['provider']) { return provider === 'local' ? 'Ollama' : 'Model API'; }
 
 type Turn = { id: number; prompt: string; answer: string; model: string;
-  status: 'streaming' | 'complete' | 'failed' | 'cancelled'; grounded?: GroundedResult };
+  status: 'streaming' | 'complete' | 'failed' | 'cancelled'; grounded?: GroundedResult; error?: string };
 
 function conversation(turns: Turn[], prompt: string): Message[] {
   const messages: Message[] = [{ role: 'user', content: prompt }];
@@ -102,16 +102,16 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
 }) {
   const [draft, setDraft] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [sampling, setSampling] = useState(DEFAULT_SAMPLING);
+  const temperature = useTemperature(model);
   const [showSampling, setShowSampling] = useState(false);
   const [useDocuments, setUseDocuments] = useState(false);
+  const outputTokens = useOutputTokens(model, { grounded: useDocuments });
   const [useSystemPrompt, setUseSystemPrompt] = useState(true);
   const [useDocumentPrompt, setUseDocumentPrompt] = useState(true);
   const [useGovernance, setUseGovernance] = useState(true);
   const [reuseCache, setReuseCache] = useState(true);
   const [rerank, setRerank] = useState(true);
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState('');
   const [trace, setTrace] = useState<RunTrace>(emptyTrace);
   const [traceError, setTraceError] = useState('');
   const [traceLoading, setTraceLoading] = useState(false);
@@ -122,9 +122,11 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
   const trainedModel = Boolean(model?.artifact_id);
   const documentsAvailable = Boolean(retrieval?.enabled && provider === 'local');
   const withDocuments = useDocuments;
-  const cacheAvailable = provider === 'local' && useGovernance;
+  const cacheAvailable = provider === 'local' && Boolean(model) && temperature.minimum === 0;
   const caching = cacheAvailable && reuseCache;
   const requestReady = !withDocuments || (documentsAvailable && useSystemPrompt);
+  const samplingIssue = !outputTokens.valid ? `Max tokens must be between ${outputTokens.minimum} and ${outputTokens.maximum}.`
+    : !caching && !temperature.valid ? `Temperature must be between ${temperature.minimum} and ${temperature.maximum}.` : '';
 
   useEffect(() => () => { controller.current?.abort(); traceReader.current?.abort(); }, []);
   useEffect(() => {
@@ -171,17 +173,17 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const prompt = draft.trim();
-    if (!prompt || controller.current || !model || !requestReady) return;
+    if (!prompt || controller.current || !model || !requestReady || samplingIssue) return;
     const abort = new AbortController();
     controller.current = abort;
     const id = ++nextTurn.current;
     let completed = false;
     let runId = '';
+    let failure: string | undefined;
     closeTraceReader();
     setTrace(emptyTrace);
     setTraceError('');
     setDraft('');
-    setError('');
     setSending(true);
     setTurns(current => [...current, { id, prompt, answer: '', model: model.label ?? model.name, status: 'streaming' }]);
     try {
@@ -204,17 +206,18 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
           throw new Error(update.value.message);
         }
       }, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-        body: JSON.stringify({ model: model.name, ...sampling, governance: useGovernance, ...(caching ? { cache: true, temperature: 0 } : {}),
+        body: JSON.stringify({ model: model.name, temperature: temperature.override, max_tokens: outputTokens.override, governance: useGovernance,
+          ...(caching ? { cache: true, temperature: 0 } : {}),
           messages: withDocuments || trainedModel || caching ? [{ role: 'user', content: prompt }] : conversation(turns, prompt),
           prompts: { system: useSystemPrompt ? 'active' : null, document: withDocuments && useDocumentPrompt ? 'active' : null },
           ...(withDocuments ? { retrieval: { rerank: rerank && Boolean(retrieval?.reranker_model) } } : {}),
         }) });
       if (!completed) throw new Error('The stream ended before the model finished.');
     } catch (issue) {
-      if (!abort.signal.aborted) setError(messageOf(issue));
+      if (!abort.signal.aborted) failure = messageOf(issue);
     } finally {
       const status = completed ? 'complete' : abort.signal.aborted ? 'cancelled' : 'failed';
-      setTurns(current => current.map(turn => turn.id === id ? { ...turn, status } : turn));
+      setTurns(current => current.map(turn => turn.id === id ? { ...turn, status, error: failure } : turn));
       controller.current = null;
       setSending(false);
       if (!completed && runId) void openTrace(runId);
@@ -226,7 +229,7 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
     <header className="page-heading">
       <div><p className="eyebrow">Workbench</p><h1>Chat &amp; traces</h1></div>
       <button className="button" disabled={sending || !turns.length} onClick={() => {
-        closeTraceReader(); setTrace(emptyTrace); setTraceError(''); setTurns([]); setDraft(''); setError('');
+        closeTraceReader(); setTrace(emptyTrace); setTraceError(''); setTurns([]); setDraft('');
       }}>
         <SquarePen size={16} /> New chat</button>
     </header>
@@ -238,11 +241,13 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
               aria-expanded={showSampling} onClick={() => setShowSampling(!showSampling)}><Settings2 size={17} /></button></div></div>
         {showSampling && <fieldset className="sampling" disabled={sending}>
           <legend className="sr-only">Sampling settings</legend>
-          <label>Temperature<input type="number" min="0" max="2" step="0.1" value={caching ? 0 : sampling.temperature}
-            disabled={caching} title={caching ? 'Cache reuse uses temperature 0' : undefined}
-            onChange={event => setSampling({ ...sampling, temperature: event.target.valueAsNumber || 0 })} /></label>
-          <label>Max tokens<input type="number" min="16" max="2048" step="1" value={sampling.max_tokens}
-            onChange={event => setSampling({ ...sampling, max_tokens: event.target.valueAsNumber || 16 })} /></label>
+          <label>Temperature<input type="number" min={temperature.minimum} max={temperature.maximum} step="any" value={caching ? 0 : temperature.value}
+            disabled={caching} placeholder={temperature.placeholder} aria-invalid={!caching && !temperature.valid}
+            title={caching ? 'Cache reuse uses temperature 0' : 'Clear to use the model default'}
+            onChange={event => temperature.setValue(event.target.value)} /><small className="quiet">{temperature.minimum} to {temperature.maximum}</small></label>
+          <label>Max tokens<input type="number" min={outputTokens.minimum} max={outputTokens.maximum} step="1" value={outputTokens.value}
+            placeholder={outputTokens.placeholder} aria-invalid={!outputTokens.valid} title="Clear to use the model default"
+            onChange={event => outputTokens.setValue(event.target.value)} /><small className="quiet">{outputTokens.minimum} to {outputTokens.maximum}</small></label>
         </fieldset>}
         {modelError && <Alert message={modelError} />}
         <div ref={transcript} className="transcript" aria-label="Conversation messages">
@@ -262,14 +267,15 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
                   </a>
                 </li>)}
               </ul>}
-              {turn.status !== 'complete' && <p className="quiet" role="status">{
+              {turn.status === 'failed' ? <p className="trace-error" role="alert">{turn.error ?? 'Response incomplete'}</p> :
+                turn.status !== 'complete' && <p className="quiet" role="status">{
                 turn.status === 'streaming' ? turn.answer ? 'Streaming...' : 'Waiting for model...' :
-                  turn.status === 'cancelled' ? 'Stopped' : 'Response incomplete'}</p>}
+                  'Stopped'}</p>}
             </article>
           </div>)}
         </div>
         <form className="composer" onSubmit={send}>
-          {error && <Alert message={error} />}
+          {samplingIssue && <Alert message={samplingIssue} />}
           <div className="composer-options">
             <label className="document-filter" title={!documentsAvailable ? retrieval?.error ?? 'A local generator and indexed documents are required.' : undefined}>
               <input type="checkbox" checked={withDocuments} disabled={sending || (!documentsAvailable && !withDocuments)}
@@ -280,7 +286,7 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
               <input type="checkbox" checked={useDocumentPrompt} disabled={sending} onChange={event => setUseDocumentPrompt(event.target.checked)} /> Use document prompt</label>}
             {withDocuments && retrieval?.reranker_model && <label className="document-filter">
               <input type="checkbox" checked={rerank} disabled={sending} onChange={event => setRerank(event.target.checked)} /> Rerank</label>}
-            <label className="document-filter" title={cacheAvailable ? 'Reuse answers to independent questions at temperature 0' : 'Cache reuse requires a local model and governance'}>
+            <label className="document-filter" title={cacheAvailable ? 'Reuse answers to independent questions at temperature 0' : 'Cache reuse requires a local model that supports temperature 0'}>
               <input type="checkbox" checked={caching} disabled={sending || !cacheAvailable} onChange={event => setReuseCache(event.target.checked)} /> Use cache</label>
             <label className="document-filter" title="Apply the active input and output policy to the next request">
               <input type="checkbox" checked={useGovernance} disabled={sending} onChange={event => setUseGovernance(event.target.checked)} /> Use governance</label>
@@ -303,7 +309,7 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
             {sending ? <button className="send" type="button" aria-label="Stop response" title="Stop response"
               onClick={() => controller.current?.abort()}><Square size={16} /></button> :
               <button className="send" type="submit" aria-label="Send message" title="Send message"
-                disabled={!draft.trim() || (withDocuments && draft.trim().length > 1200) || !model || !requestReady}><ArrowUp size={19} /></button>}
+                disabled={!draft.trim() || (withDocuments && draft.trim().length > 1200) || !model || !requestReady || Boolean(samplingIssue)}><ArrowUp size={19} /></button>}
           </div>
         </form>
       </section>
@@ -394,7 +400,7 @@ export function App() {
           {path === RETRIEVAL && <RetrievalLab settings={retrieval} error={errors.retrieval} onRefresh={refresh} />}
           {path === PROMPTS && <PromptLab model={model?.name} local={local} retrieval={retrieval?.enabled === true} />}
           {path === EVALUATIONS && <EvaluationStudio models={local ? models.models : []} preferredModel={local ? model?.name : undefined} />}
-          {path === CACHE && <CacheLab model={local ? model?.name : undefined}
+          {path === CACHE && <CacheLab model={local ? model : undefined}
             documentsAvailable={local && retrieval?.enabled === true} reranker={Boolean(retrieval?.reranker_model)} />}
           {path === TRAINING && <TrainingLab onArtifactsChanged={refresh} />}
           {path === GOVERNANCE && <GovernanceStudio />}

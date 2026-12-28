@@ -163,6 +163,8 @@ class ChatService:
         name = artifact.display_name or f"{artifact.recipe.base_model} v{artifact.version}"
         return ModelInfo(name=artifact.merged_model_name if merged else artifact.chat_model_name,
                          version=artifact.digest, placement="CPU", artifact_id=artifact.artifact_id,
+                         default_max_tokens=artifact.recipe.completion_limit, max_output_tokens=artifact.recipe.completion_limit,
+                         max_grounded_output_tokens=artifact.recipe.grounded_completion_limit,
                          label=f"{name} / {'Trained model' if merged else 'LoRA adapter'}")
 
     async def resolve_model(self, requested: str | None) -> ModelInfo:
@@ -212,11 +214,11 @@ class ChatService:
             raise PromptError("prompt_not_served", "Choose an active or previously promoted prompt version. Use Prompt Lab to try candidates.")
         return version
 
-    async def lookup_cache(self, request: ChatRequest, model: ModelInfo, default_layout: bool, input_policy: PolicyDecision,
+    async def lookup_cache(self, request: ChatRequest, model: ModelInfo, default_layout: bool, input_policy: PolicyDecision | None,
                            *, pinned: bool = False, prompts: PromptVersions | None = None) -> Lookup:
         options = request.retrieval
         namespace = namespace_for(options)
-        if not permits_cache(input_policy):
+        if input_policy is not None and (input_policy.policy.revision is None or not permits_cache(input_policy)):
             reason = "policy_input_not_cacheable"
         elif self.cache is None or not self.cache.enabled:
             reason = "cache_disabled"
@@ -236,7 +238,8 @@ class ChatService:
             identity = ModelIdentity(name=model.name, digest=model.version)
             lookup = await self.cache.lookup(self.retrieval, request.messages[-1].content, options, identity,
                                              self.model_device(model.name), request.max_tokens, default_layout,
-                                             policy_revision=input_policy.policy.revision, prompts=prompts)
+                                             policy_revision=input_policy.policy.revision if input_policy is not None else None,
+                                             prompts=prompts)
             if lookup.entry is None:
                 return lookup
             try:
@@ -262,7 +265,8 @@ class ChatService:
             options = await self.retrieval.with_default_mode(options)
         model = await self.resolve_model(body.model)
         request = ChatRequest(messages=[Message(role="user", content=body.query)], retrieval=options,
-                              temperature=0, max_tokens=body.max_tokens, cache=True)
+                              temperature=model.generation_temperature(0),
+                              max_tokens=model.generation_budget(body.max_tokens, grounded=options is not None), cache=True)
         lookup = await self.lookup_cache(request, model, default_layout, decision)
         citations = [item.citation for item in lookup.entry.evidence] if lookup.entry else []
         if lookup.entry:
@@ -375,7 +379,13 @@ class ChatService:
                     raise ModelError("evaluation_model_changed", "The model digest no longer matches the evaluation snapshot.", 409)
                 if original and (model.name, model.version) != (original.model, original.model_version):
                     raise ModelError("replay_model_changed", "The recorded model digest is no longer available.", 409)
-                snapshot = snapshot.model_copy(update={"model_version": model.version})
+                frozen = pinned is not None or original is not None
+                budget = (request.max_tokens if frozen and request.max_tokens is not None
+                          else model.generation_budget(request.max_tokens, grounded=request.retrieval is not None))
+                temperature = (request.temperature if frozen and request.temperature is not None
+                               else model.generation_temperature(request.temperature, deterministic=trial is not None))
+                request = request.model_copy(update={"max_tokens": budget, "temperature": temperature})
+                snapshot = snapshot.model_copy(update={"model_version": model.version, "max_tokens": budget, "temperature": temperature})
                 yield "span", await trace.record(stage, "succeeded", snapshot=snapshot)
 
                 selections = request.prompts
@@ -394,7 +404,7 @@ class ChatService:
                 lookup = None
                 if original and original.cache_requested:
                     yield "span", await trace.record("cache", "skipped", reason="Replay intentionally bypasses the cache.")
-                if request.cache and policy is not None and input_policy is not None:
+                if request.cache and original is None:
                     stage = "cache"
                     yield "span", await trace.record(stage, "running")
                     lookup = await self.lookup_cache(request, model, default_layout, input_policy,
@@ -412,13 +422,17 @@ class ChatService:
                                 yield "span", await trace.record(skipped, "skipped", reason=reason)
                         citations = [item.citation for item in entry.evidence]
                         stage = "output_policy"
-                        yield "span", await trace.record(stage, "running")
-                        decision, checked_answer = await check_output(policy, cited_answer(entry.answer, citations) if citations else entry.answer, citations)
                         cached_grounding = GroundedResult(status="cited", answer_kind="generated", citations=citations) if citations else None
-                        yield "span", await trace.record_policy(stage, decision, grounded=cached_grounding)
-                        if checked_answer is None:
-                            issue = policy_problem(decision)
-                            raise PolicyError(issue.code, issue.message, 403)
+                        checked_answer = cited_answer(entry.answer, citations) if citations else entry.answer
+                        if policy is None:
+                            yield "span", await trace.record(stage, "skipped", reason="Governance was not enabled for this request.")
+                        else:
+                            yield "span", await trace.record(stage, "running")
+                            decision, checked_answer = await check_output(policy, checked_answer, citations)
+                            yield "span", await trace.record_policy(stage, decision, grounded=cached_grounding)
+                            if checked_answer is None:
+                                issue = policy_problem(decision)
+                                raise PolicyError(issue.code, issue.message, 403)
                         if cached_grounding:
                             yield "grounded", cached_grounding
                         yield "delta", Delta(text=checked_answer)
@@ -427,8 +441,6 @@ class ChatService:
                         yield "done", trace.run.model_copy(update={"status": "succeeded", "ended_at": terminal.timestamp,
                                                                    "config_snapshot": snapshot})
                         return
-                elif request.cache:
-                    yield "span", await trace.record("cache", "skipped", reason="Cache reuse requires governance.")
 
                 result, options = None, []
                 model_request = request
@@ -585,8 +597,8 @@ class ChatService:
                     yield "delta", Delta(text=checked_answer)
                 terminal = await trace.record("request", "succeeded")
                 yield "span", terminal
-                if (output_policy is not None and permits_cache(output_policy) and lookup is not None and lookup.lineage is not None
-                    and self.cache is not None
+                if (lookup is not None and lookup.lineage is not None and self.cache is not None
+                        and (policy is None or (output_policy is not None and permits_cache(output_policy)))
                         and (generated or (result is None and finished_normally))):
                     try:
                         if (await self.resolve_model(model.name)).version == model.version:

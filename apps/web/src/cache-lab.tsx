@@ -2,12 +2,14 @@ import { Activity, CircleAlert, ClipboardList, Database, ListChecks, Play, Refre
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { messageOf, stream } from './api';
+import type { Model } from './api';
 import { auditCache, cacheLookup, cacheStats, deleteCacheEntry, hideCacheInvalidation, invalidateCache } from './cache-api';
 import type { CacheAudit, CacheDecision, CacheProbe, CacheStats } from './cache-api';
 import { CacheBadge, CacheDecisionDetails, CacheEntryDetails, cacheLabel } from './cache-details';
 import { sourceUrl } from './documents-api';
 import { IndexedDocumentSelect } from './indexed-document-select';
 import type { GroundedResult, SearchOptions } from './retrieval-api';
+import { useOutputTokens } from './sampling';
 import { clock, duration } from './trace';
 
 const defaultQuestion = 'What does AWS Bedrock mean?';
@@ -81,13 +83,13 @@ function ActivityPanel({ stats, busy, onDecision, onRemove }: {
   </section>;
 }
 
-export function CacheLab({ model, documentsAvailable, reranker }: { model?: string; documentsAvailable: boolean; reranker: boolean }) {
+export function CacheLab({ model, documentsAvailable, reranker }: { model?: Model; documentsAvailable: boolean; reranker: boolean }) {
   const [stats, setStats] = useState<CacheStats | null>(null);
   const [query, setQuery] = useState(defaultQuestion);
   const [source, setSource] = useState<'model' | 'document' | ''>('');
   const [documentId, setDocumentId] = useState('');
   const [top, setTop] = useState(1);
-  const [tokenBudget, setTokenBudget] = useState('256');
+  const outputTokens = useOutputTokens(model, { grounded: source === 'document' });
   const [rerank, setRerank] = useState(false);
   const [result, setResult] = useState<CacheDecision | null>(null);
   const [audit, setAudit] = useState<CacheAudit | null>(null);
@@ -105,9 +107,7 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: stri
   const fixture = documentId ? ragFixture : modelFixture;
   const selectedSource = source === 'model' || (source === 'document' && documentsAvailable && documentId !== '');
   const ready = Boolean(stats?.enabled && model && selectedSource);
-  const maxTokens = Number(tokenBudget);
-  const validSettings = (!documentId || (Number.isInteger(top) && top >= 1 && top <= 8))
-    && Number.isInteger(maxTokens) && maxTokens >= 16 && maxTokens <= 2048;
+  const validSettings = outputTokens.valid && (!documentId || (Number.isInteger(top) && top >= 1 && top <= 8));
 
   useEffect(() => {
     const abort = new AbortController();
@@ -138,7 +138,7 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: stri
     setBusy(kind); setError(''); setNotice('');
     if (kind === 'ask' || kind === 'lookup') show(null);
     const retrieval: Partial<SearchOptions> | undefined = documentId ? { document_id: documentId, top_k: top, rerank: rerank && reranker } : undefined;
-    const probe: CacheProbe = { query: query.trim(), model, max_tokens: maxTokens, retrieval };
+    const probe: CacheProbe = { query: query.trim(), model: model?.name, max_tokens: outputTokens.override, retrieval };
     try {
       if (typeof operation !== 'string') {
         if (operation.kind === 'entry') {
@@ -177,7 +177,7 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: stri
           else if (update.kind === 'done') { completed = true; setRunId(update.value.run_id); }
           else if (update.kind === 'problem') throw new Error(update.value.message);
         }, { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: abort.signal,
-          body: JSON.stringify({ model, messages: [{ role: 'user', content: probe.query }], cache: true,
+          body: JSON.stringify({ model: probe.model, messages: [{ role: 'user', content: probe.query }], cache: true,
             temperature: 0, max_tokens: probe.max_tokens, retrieval }) });
         if (!completed) throw new Error('The run did not finish.');
       }
@@ -199,7 +199,7 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: stri
     {stats && <Metrics stats={stats} />}
     <div className="workspace cache-workspace">
       <section className="surface" aria-label="Cache request">
-        <div className="panel-heading"><h2><Database size={16} /> {source === 'document' ? 'Document RAG' : source === 'model' ? 'Model only' : 'Cache request'}</h2><span className="quiet cache-model">{model ?? 'Local model required'}</span></div>
+        <div className="panel-heading"><h2><Database size={16} /> {source === 'document' ? 'Document RAG' : source === 'model' ? 'Model only' : 'Cache request'}</h2><span className="quiet cache-model">{model?.name ?? 'Local model required'}</span></div>
         <form className="evaluation-body" onSubmit={ask}>
           <label>Answer source<select value={source} disabled={busy !== null} required onChange={event => {
             const value = event.target.value;
@@ -215,8 +215,9 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: stri
           {source === 'document' && <IndexedDocumentSelect label="Document" allLabel="Select an indexed document" value={documentId}
             onChange={value => { setDocumentId(value); setAudit(null); setNotice(''); show(null); }} disabled={busy !== null} required />}
           <div className="prompt-pair">
-            <label>Max output tokens<input type="number" min="16" max="2048" value={tokenBudget} required disabled={busy !== null}
-              onChange={event => { setTokenBudget(event.target.value); setAudit(null); setNotice(''); show(null); }} /></label>
+            <label>Max output tokens<input type="number" min={outputTokens.minimum} max={outputTokens.maximum} step="1" value={outputTokens.value}
+              placeholder={outputTokens.placeholder} title="Clear to use the model default" disabled={busy !== null}
+              onChange={event => { outputTokens.setValue(event.target.value); setAudit(null); setNotice(''); show(null); }} /></label>
             {documentId && <label>Top passages<input type="number" min="1" max="8" value={top} onChange={event => { setTop(event.target.valueAsNumber || 1); setAudit(null); }} disabled={busy !== null} /></label>}
           </div>
           {error && <CacheIssue text={error} />}

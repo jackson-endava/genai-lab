@@ -4,7 +4,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from packages.core.chat import Usage
+from packages.core.chat import OutputTokens, Usage
 from packages.governance.contracts import PolicyStamp
 from packages.observability.contracts import Problem, SpanStatus, Stage
 from packages.prompts.contracts import ModelTag, PromptName
@@ -131,8 +131,8 @@ class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     model: ModelTag | None = None
-    temperature: float = Field(default=0, ge=0, le=2)
-    max_tokens: int = Field(default=192, ge=32, le=512)
+    temperature: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    max_tokens: OutputTokens | None = None
     repetitions: int = Field(default=1, ge=1, le=3)
     rerank: bool = False
     document_scope: DocumentScope | None = None

@@ -126,6 +126,14 @@ class Recipe(BaseModel):
     def profile(self) -> BaseModelProfile:
         return BASE_MODELS[self.base_model_id or DEFAULT_MODELS[self.kind]]
 
+    @property
+    def completion_limit(self) -> int:
+        return 10 if self.revision == "tiny-transformers-v1" else min(32, self.max_tokens // 2)
+
+    @property
+    def grounded_completion_limit(self) -> int:
+        return 256 if self.huggingface_model else min(256, self.max_tokens // 2)
+
     @classmethod
     def resolve(cls, body: JobInput) -> "Recipe":
         if body.huggingface_model and body.base_model_id:
@@ -260,7 +268,7 @@ class AdapterGeneration(BaseModel):
     system: str | None = Field(default=None, max_length=32000)
     sources: dict[int, Annotated[str, StringConstraints(max_length=900)]] = Field(default_factory=dict, max_length=4)
     seed: int | None = None
-    max_tokens: int = Field(ge=16, le=2048)
+    max_tokens: int = Field(ge=1, le=2048)
     temperature: float = Field(ge=0, le=2)
     threads: int = Field(ge=1, le=64)
 
