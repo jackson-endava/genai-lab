@@ -4,7 +4,7 @@
 
 ## Set Up
 
-Finish [Phase 05](../05-prompt-lifecycle/README.md). Use the existing Ubuntu dependencies and installed local Ollama chat model. Before starting the API and worker, configure both from the same **project-root `.env`**, as in [Phase 04](../04-advanced-rag/README.md). Evaluations require the local provider. Document evaluations also require the same embedding settings and artifact paths on both processes. The CPU reranker is optional and is off for automatic evaluations. No new model or package is required.
+Finish [Phase 05](../05-prompt-lifecycle/README.md). Use the existing Ubuntu dependencies and installed local Ollama chat model. Before starting the API and worker, configure both from the same **project-root `.env`**, as in [Phase 04](../04-advanced-rag/README.md). Evaluations require the local provider. Document evaluations also require the same embedding settings and artifact paths on both processes. Reranking is optional and is off for automatic evaluations. No new model or package is required.
 
 Run from the root (next to the [Makefile](../../Makefile)):
 

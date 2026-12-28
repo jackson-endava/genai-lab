@@ -87,7 +87,7 @@ class EvaluationWorker:
             raise EvaluationError("evaluation_index", "No compatible active index in the evaluation scope. Index a source, then retry.", 409)
         reranker = None
         if options.rerank:
-            info = await asyncio.to_thread(search.reranker.status)
+            info = await search.reranker.status()
             if not info.enabled or not info.available or not info.revision:
                 raise EvaluationError("evaluation_reranker", info.error or "Configure the cached reranker in the worker.", 503)
             reranker = ModelIdentity(name=info.name, digest=info.revision)
@@ -118,7 +118,7 @@ class EvaluationWorker:
         if embedding != snapshot.embedding or {index.info.index_id: index.info.version_id for index in active} != snapshot.indexes:
             raise EvaluationError("evaluation_index_changed", "The document index or embedding digest changed. Start a new evaluation.", 409)
         if snapshot.reranker is not None:
-            info = await asyncio.to_thread(search.reranker.status)
+            info = await search.reranker.status()
             if not info.enabled or not info.available or (info.name, info.revision) != (snapshot.reranker.name, snapshot.reranker.digest):
                 raise EvaluationError("evaluation_reranker_changed", "The reranker revision changed. Start a new evaluation.", 409)
         return policy

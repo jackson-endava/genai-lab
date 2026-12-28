@@ -1,142 +1,17 @@
 import asyncio
 import math
-from collections.abc import Mapping
-from pathlib import Path
-from threading import Lock
 from time import perf_counter
 from uuid import UUID
 
-from packages.core.settings import ROOT
 from packages.documents.files import DocumentError
-from packages.retrieval.contracts import Candidate, Comparison, EmbeddingInventory, RerankerInfo, SearchOptions, SearchResult, StoredIndex
+from packages.retrieval.contracts import Candidate, Comparison, EmbeddingInventory, SearchOptions, SearchResult, StoredIndex
 from packages.retrieval.ranking import bm25, fuse
-from packages.retrieval.reranker_http import HttpReranker
+from packages.retrieval.reranker import OllamaReranker
 from packages.retrieval.runtime import RetrievalRuntime, collection_for
 from packages.retrieval.store import IndexStore
 
 
-LIGHT_RERANKER = "Xenova/ms-marco-MiniLM-L-6-v2"
 INVENTORY_PAGE_SIZE = 12
-
-
-def supported_rerankers() -> dict[str, dict]:
-    try:
-        from fastembed.rerank.cross_encoder import TextCrossEncoder
-    except ImportError:
-        raise DocumentError("reranker_dependency", "Install the optional reranker with `make install-reranker`.", 503) from None
-    return {item["model"]: item for item in TextCrossEncoder.list_supported_models()}
-
-
-def reranker_weights(model: dict) -> list[str]:
-    return [model["model_file"], *model.get("additional_files", [])]
-
-
-def reranker_files(model: dict) -> list[str]:
-    return ["*.json", "vocab.txt", *reranker_weights(model)]
-
-
-class LocalReranker:
-    def __init__(self, environment: Mapping[str, str]):
-        self.name = (environment.get("RERANKER_MODEL_NAME") or "").strip()
-        self.cache = ROOT / (environment.get("RERANKER_CACHE_DIR") or ".local/reranker")
-        self.encoder = None
-        self.revision = None
-        self.lock = Lock()
-
-    @property
-    def configured(self) -> bool:
-        return bool(self.name)
-
-    def snapshot(self, name: str) -> Path:
-        if not name:
-            raise DocumentError("reranker_configuration", "Set RERANKER_MODEL_NAME to enable local reranking.", 503)
-        model = supported_rerankers().get(name)
-        if model is None:
-            raise DocumentError("unknown_reranker", "FastEmbed does not support this model name. Choose a cached FastEmbed reranker in Models, or configure RERANKER_API_BASE_URL and RERANKER_MODEL_REVISION for a compatible local rerank server.", 422)
-        try:
-            from huggingface_hub import snapshot_download
-        except ImportError:
-            raise DocumentError("reranker_dependency", "Install the optional reranker with `make install-reranker`.", 503) from None
-        try:
-            snapshot = Path(snapshot_download(model["sources"]["hf"] or name, cache_dir=self.cache, local_files_only=True,
-                                              token=False, allow_patterns=reranker_files(model)))
-            required = ["tokenizer.json", "tokenizer_config.json", *reranker_weights(model)]
-            if not all((snapshot / path).is_file() for path in required):
-                raise FileNotFoundError
-        except Exception:
-            raise DocumentError("reranker_unavailable", "The CPU reranker is not available in the local cache. Check the model or run `make fetch-reranker`.", 503) from None
-        return snapshot
-
-    def load(self, name: str) -> None:
-        if self.encoder is not None and name == self.name:
-            return
-        snapshot = self.snapshot(name)
-        from fastembed.rerank.cross_encoder import TextCrossEncoder
-
-        try:
-            encoder = TextCrossEncoder(model_name=name, cache_dir=str(self.cache), threads=2, cuda=False,
-                                       providers=["CPUExecutionProvider"], local_files_only=True,
-                                       specific_model_path=str(snapshot))
-        except Exception:
-            raise DocumentError("reranker_unavailable", "Cannot load the local CPU reranker. Verify its cache or run `make fetch-reranker`.", 503) from None
-        self.encoder, self.name, self.revision = encoder, name, snapshot.name
-
-    def check(self) -> None:
-        with self.lock:
-            self.snapshot(self.name)
-
-    def describe(self, name: str) -> RerankerInfo:
-        active = name == self.name
-        loaded = active and self.encoder is not None
-        try:
-            revision = self.revision if loaded else self.snapshot(name).name
-        except DocumentError as error:
-            return RerankerInfo(name=name, available=False, enabled=active, loaded=False, error=str(error))
-        return RerankerInfo(name=name, available=True, enabled=active, loaded=loaded, revision=revision)
-
-    def status(self) -> RerankerInfo:
-        with self.lock:
-            return self.describe(self.name or LIGHT_RERANKER)
-
-    def catalog(self) -> tuple[RerankerInfo, list[RerankerInfo]]:
-        with self.lock:
-            current = self.describe(self.name or LIGHT_RERANKER)
-            try:
-                names = sorted(supported_rerankers())
-            except DocumentError:
-                return current, []
-            models = [current if name == current.name else self.describe(name) for name in names]
-            return current, [model for model in models if model.available]
-
-    def set_loaded(self, name: str, loaded: bool) -> None:
-        with self.lock:
-            if loaded:
-                self.load(name)
-            elif name == self.name:
-                self.encoder, self.revision = None, None
-
-    def score(self, query: str, passages: list[str], *, expected_name: str | None = None) -> tuple[list[float], str | None]:
-        with self.lock:
-            if expected_name is not None and expected_name != self.name:
-                raise DocumentError("reranker_changed", "The active reranker changed during search. Retry the request.", 409)
-            self.load(self.name)
-            revision = self.revision
-            try:
-                scores = [float(score) for score in self.encoder.rerank(query, passages)]
-            except Exception:
-                raise DocumentError("reranker_scoring", "The local CPU reranker could not score passages.", 503) from None
-        if len(scores) != len(passages) or not all(math.isfinite(score) for score in scores):
-            raise DocumentError("reranker_response", "The local reranker returned invalid scores.", 503)
-        return scores, revision
-
-
-Reranker = LocalReranker | HttpReranker
-
-
-def configured_reranker(environment: Mapping[str, str]) -> Reranker:
-    if any((environment.get(key) or "").strip() for key in ("RERANKER_API_BASE_URL", "RERANKER_MODEL_REVISION")):
-        return HttpReranker(environment)
-    return LocalReranker(environment)
 
 
 def ranked(ranking: list[tuple[UUID, float]]) -> dict[UUID, tuple[int, float]]:
@@ -144,7 +19,7 @@ def ranked(ranking: list[tuple[UUID, float]]) -> dict[UUID, tuple[int, float]]:
 
 
 class SearchService:
-    def __init__(self, runtime: RetrievalRuntime, store: IndexStore, reranker: Reranker):
+    def __init__(self, runtime: RetrievalRuntime, store: IndexStore, reranker: OllamaReranker):
         self.runtime = runtime
         self.store = store
         self.reranker = reranker
@@ -177,7 +52,7 @@ class SearchService:
         model = await self.runtime.identify()
         reranker_name = self.reranker.name if options.rerank else None
         if options.rerank and not reranker_name:
-            raise DocumentError("reranker_configuration", "Load a cached reranker in Models or configure a local reranker in .env.", 503)
+            raise DocumentError("reranker_configuration", "Select a pulled reranker in Models or set RERANKER_MODEL_NAME in the project-root .env.", 503)
         indexes = await self.store.active(options, model)
         timings = {}
         result = SearchResult(config=options, embedding=model, dimension=None,
@@ -229,8 +104,7 @@ class SearchService:
         reranker_revision = None
         if options.rerank and candidates:
             started = perf_counter()
-            scores, reranker_revision = await asyncio.to_thread(self.reranker.score, query, [candidate.text for candidate in candidates],
-                                                                expected_name=reranker_name)
+            scores, reranker_revision = await self.reranker.score(query, [candidate.text for candidate in candidates], expected_name=reranker_name)
             for candidate, score in zip(candidates, scores):
                 candidate.rerank_score = score
             ranking = [candidate for _, candidate in sorted(zip(scores, candidates), key=lambda entry: -entry[0])]

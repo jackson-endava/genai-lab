@@ -7,6 +7,7 @@ import httpx
 from packages.core.settings import number
 from packages.documents.files import DocumentError, digest
 from packages.inference.config import checked_url
+from packages.inference.runtime import ModelError, ollama_roles
 from packages.retrieval.contracts import ModelIdentity
 
 
@@ -31,13 +32,10 @@ class RetrievalRuntime:
         try:
             self.port = number(environment, "QDRANT_PORT", 6333)
             self.endpoint = ""
-            self.device = "cpu"
+            self.device = "auto"
             if self.model:
-                self.endpoint = checked_url(environment.get("EMBEDDING_MODEL_BASE_URL") or "http://127.0.0.1:11434",
-                                            "EMBEDDING_MODEL_BASE_URL", local=True)
-                self.device = (environment.get("EMBEDDING_DEVICE") or "cpu").strip()
-                if self.device not in {"cpu", "auto"}:
-                    raise ValueError("EMBEDDING_DEVICE must be cpu or auto.")
+                self.endpoint = checked_url(environment.get("EMBEDDING_MODEL_BASE_URL") or environment.get("LOCAL_MODEL_BASE_URL")
+                                            or "http://127.0.0.1:11434", "EMBEDDING_MODEL_BASE_URL", local=True)
         except ValueError as error:
             raise DocumentError("retrieval_settings", str(error), 503) from None
         self.client = httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(120, connect=3))
@@ -70,6 +68,13 @@ class RetrievalRuntime:
         if isinstance(inventory, list):
             for entry in inventory:
                 if isinstance(entry, dict) and entry.get("name") == self.model and isinstance(entry.get("digest"), str) and entry["digest"]:
+                    metadata = await self.request("embedding", "POST", "/api/show", timeout=5, json={"model": self.model})
+                    try:
+                        allowed = "embedding" in ollama_roles(self.model, metadata or {})
+                    except ModelError as error:
+                        raise DocumentError("embedding_capabilities", str(error), error.status) from None
+                    if not allowed:
+                        raise DocumentError("embedding_model_role", "EMBEDDING_MODEL_NAME must name an installed Ollama embedding model, not a chat model or reranker.", 422)
                     return ModelIdentity(name=self.model, digest=entry["digest"])
         raise DocumentError("embedding_model_missing", "The configured embedding tag is not installed. Check `ollama list`.", 503)
 
@@ -80,7 +85,6 @@ class RetrievalRuntime:
             batch = list(texts[offset:offset + BATCH])
             result = (await self.request("embedding", "POST", "/api/embed", timeout=timeout, json={
                 "model": self.model, "input": batch, "truncate": False,
-                "options": {"num_gpu": 0} if self.device == "cpu" else {},
             })).get("embeddings")
             if not isinstance(result, list) or len(result) != len(batch):
                 raise DocumentError("embedding_shape", "Ollama returned the wrong number of embeddings.", 503)

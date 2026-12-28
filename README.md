@@ -40,7 +40,7 @@ The API starts a short-lived worker for saved document jobs and evaluations. Run
 | React, TypeScript, Vite, React Flow | Serve the workbench and visualize real run stages; Vite proxies local API calls during development. |
 | FastAPI, Pydantic, server-sent events (SSE) | Validate requests and stream generation, run IDs, and progress. Native Python workers handle longer jobs. |
 | Ollama; optional OpenAI-compatible provider | Generate text. The local walkthrough also uses Ollama for embeddings. Complete local configuration wins in `auto`, and an unavailable selected provider does not trigger a fallback. |
-| PyMuPDF and optional FastEmbed/ONNX | Extract text from PDFs and rerank retrieved passages locally, respectively. |
+| PyMuPDF and optional llama.cpp | Extract text from PDFs and score compatible encoder rerankers pulled through Ollama, respectively. |
 | PostgreSQL | Persist jobs, versions, policies, artifact metadata, and run lineage. |
 | Qdrant, Redis, local files | Store retrieval vectors and semantic cache candidates, expiring cached answers, and document/model artifacts, respectively. |
 | PyTorch, Transformers, PEFT, safetensors | Train small classifiers and LoRA artifacts in an isolated Python environment. Only approved causal artifacts can generate chat replies. |

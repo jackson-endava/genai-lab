@@ -4,7 +4,7 @@
 
 ## Set Up
 
-Finish [Phase 09](../09-guardrails/README.md) and the earlier walkthroughs. Use an Ubuntu environment with the [Phase 01 prerequisites](../01-local-infrastructure/README.md#install-prerequisites), installed local Ollama generation and embedding models, the [Phase 04 CPU reranker](../04-advanced-rag/README.md), and the [Phase 08 training environment](../08-fine-tuning/README.md). Use a fresh local lab for the update, deletion, and policy activation exercises. Run the commands from the project root, where the [Makefile](../../Makefile) lives.
+Finish [Phase 09](../09-guardrails/README.md) and the earlier walkthroughs. Use an Ubuntu environment with the [Phase 01 prerequisites](../01-local-infrastructure/README.md#install-prerequisites), installed local Ollama generation and embedding models, a pulled reranker prepared in [Phase 04](../04-advanced-rag/README.md), and the [Phase 08 training environment](../08-fine-tuning/README.md). Use a fresh local lab for the update, deletion, and policy activation exercises. Run the commands from the project root, where the [Makefile](../../Makefile) lives.
 
 To practice alongside an existing lab, use a separate Compose project and unused loopback ports. Point that API and worker at the same isolated store ports and use separate `DOCUMENT_DATA_DIR`, `DOCUMENT_WATCH_DIR`, and `TRAINING_DATA_DIR` paths. Use a separate `API_PORT` and matching web proxy as described in [Phase 02](../02-local-inference-and-ui/README.md#local-verification-and-notes). When finished, clean up only the resources you created for the exercise.
 
@@ -17,8 +17,7 @@ To practice alongside an existing lab, use a separate Compose project and unused
 	MODEL_DEVICE=cpu
 	EMBEDDING_MODEL_NAME=all-minilm:22m
 	EMBEDDING_MODEL_BASE_URL=http://127.0.0.1:11434
-	EMBEDDING_DEVICE=cpu
-	RERANKER_MODEL_NAME=Xenova/ms-marco-MiniLM-L-6-v2
+	RERANKER_MODEL_NAME=hf.co/gpustack/jina-reranker-v1-tiny-en-GGUF:Q4_K_M
 	CACHE_ENABLED=1
 	TRAINING_DEVICE=cpu
 	```

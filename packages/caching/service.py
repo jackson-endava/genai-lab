@@ -92,7 +92,7 @@ class CacheService:
             return None
         reranker = None
         if options.rerank:
-            info = await asyncio.to_thread(search.reranker.status)
+            info = await search.reranker.status()
             if not info.enabled or not info.available or not info.revision:
                 raise CacheError("cache_reranker_unavailable", "The selected reranker is unavailable.")
             reranker = ModelIdentity(name=info.name, digest=info.revision)

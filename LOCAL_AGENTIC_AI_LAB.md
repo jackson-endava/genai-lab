@@ -55,13 +55,13 @@ All screens must show **real backend events**, not fabricated demonstration timi
 
 ## 4. Reference stack and local hardware strategy
 
-The reference options below describe the design space, not mandatory downloads. The maintained [setup](README.md#quick-start) uses a small installed Ollama chat tag. The [retrieval walkthrough](phases/04-advanced-rag/README.md) uses `all-minilm:22m` and can add a cached MiniLM reranker. The [architecture](docs/architecture.md) describes the running components and distinguishes supported features from optional extensions.
+The reference options below describe the design space, not mandatory downloads. The maintained [setup](README.md#quick-start) uses a small installed Ollama chat tag. The [retrieval walkthrough](phases/04-advanced-rag/README.md) uses `all-minilm:22m` and can add an Ollama-pulled reranker. The [architecture](docs/architecture.md) describes the running components and distinguishes supported features from optional extensions.
 
 - **UI:** React + TypeScript + React Flow; polished responsive information architecture, accessible graph nodes, status badges, detail drawers, filters, comparisons, timeline, progress indicators, empty/error states, and accessible tabular alternatives. Prioritize clarity over visual effects.
 - **API:** Python FastAPI, Pydantic models, REST + server-sent events (SSE) or WebSocket for live traces.
 - **LLM runtime:** Ollama (or a compatible local runtime behind a provider adapter), plus an optional OpenAI-compatible remote API adapter; select providers only through explicit environment configuration.
 - **Primary generator:** a small quantized open-weight instruction model (for example a Qwen 3–4B class model); select an available tag after validating runtime compatibility. Allow larger models optionally through configuration, not hardware assumptions.
-- **Embedding model:** Qwen3-Embedding-0.6B, preferably CPU for concurrent use with generator.
+- **Embedding model:** Qwen3-Embedding-0.6B or another installed Ollama embedding tag. Use Ollama's automatic GPU placement with CPU fallback.
 - **Reranker:** Qwen3-Reranker-0.6B or BGE-reranker-v2-m3 on CPU.
 - **Vector index:** Qdrant; **metadata and versions:** PostgreSQL; **cache:** Redis for exact cache plus Qdrant for semantic candidates; **files:** local filesystem.
 - **Document processing:** PyMuPDF for text PDFs; page rendering / local OCR or VLM for scanned PDFs.

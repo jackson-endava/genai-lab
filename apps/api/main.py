@@ -46,8 +46,9 @@ from packages.observability.store import TraceStore
 from packages.prompts.contracts import PromptError
 from packages.prompts.store import PromptStore
 from packages.retrieval.contracts import RerankerInfo
+from packages.retrieval.reranker import OllamaReranker
 from packages.retrieval.runtime import RetrievalRuntime
-from packages.retrieval.search import SearchService, configured_reranker
+from packages.retrieval.search import SearchService
 from packages.retrieval.store import IndexStore
 from packages.training.contracts import TrainingError
 from packages.training.runtime import TrainingRuntime
@@ -114,7 +115,7 @@ class Services:
         self.documents = None
         self.retrieval = None
         self.embedding_name = (settings.get("EMBEDDING_MODEL_NAME") or "").strip()
-        self.reranker = configured_reranker(settings)
+        self.reranker = OllamaReranker(settings)
         self.retrieval_error = ""
         self.store_error = ""
         self.model_error = ""
@@ -239,20 +240,19 @@ class Services:
 
     async def reranker_check(self) -> Check:
         try:
-            await asyncio.to_thread(self.reranker.check)
-            return Check(name="reranker", ready=True, detail="Configured local reranker is available")
+            await self.reranker.check()
+            return Check(name="reranker", ready=True, detail="Configured Ollama-pulled reranker is available")
         except DocumentError as error:
             return Check(name="reranker", ready=False, detail=str(error))
 
     @asynccontextmanager
     async def ollama(self, role: OllamaRole):
-        url_key, device_key = (("LOCAL_MODEL_BASE_URL", "MODEL_DEVICE") if role == "chat"
-                               else ("EMBEDDING_MODEL_BASE_URL", "EMBEDDING_DEVICE"))
+        url_key = "EMBEDDING_MODEL_BASE_URL" if role == "embedding" and self.settings.get("EMBEDDING_MODEL_BASE_URL") else "LOCAL_MODEL_BASE_URL"
         try:
             endpoint = checked_url(self.settings.get(url_key, "").strip() or "http://127.0.0.1:11434", url_key, local=True)
         except ConfigurationError as error:
             raise ModelError("local_model_settings", str(error)) from None
-        runtime = ModelRuntime(Selection("local", "", endpoint), cpu=self.settings.get(device_key, "cpu" if role == "embedding" else "auto").strip() == "cpu")
+        runtime = ModelRuntime(Selection("local", "", endpoint), cpu=role == "chat" and self.settings.get("MODEL_DEVICE", "auto").strip() == "cpu")
         try:
             yield runtime
         finally:
@@ -304,6 +304,7 @@ def create_app(environment: Mapping[str, str] | None = None) -> FastAPI:
                 await application.state.lab.chat.runtime.close()
             if application.state.lab.retrieval is not None:
                 await application.state.lab.retrieval.runtime.close()
+            await services.reranker.close()
             if application.state.lab.cache is not None:
                 await application.state.lab.cache.store.close()
 
@@ -382,7 +383,7 @@ def create_app(environment: Mapping[str, str] | None = None) -> FastAPI:
         ]
         if services.embedding_name:
             probes.append(services.embeddings())
-        if services.reranker.configured:
+        if services.reranker.name:
             probes.append(services.reranker_check())
         checks = [Check(name="api", ready=True, detail="API responding"), *await asyncio.gather(*probes)]
         ready = all(check.ready for check in checks)
@@ -407,7 +408,7 @@ def create_app(environment: Mapping[str, str] | None = None) -> FastAPI:
     @application.get("/api/models/local", response_model=LocalCatalog)
     async def local_models(services: Lab):
         chat, embedding, (reranker, rerankers) = await asyncio.gather(
-            services.available_models("chat"), services.available_models("embedding"), asyncio.to_thread(services.reranker.catalog),
+            services.available_models("chat"), services.available_models("embedding"), services.reranker.catalog(),
         )
         return LocalCatalog(chat=chat, embedding=embedding, reranker=reranker, rerankers=rerankers)
 
@@ -415,13 +416,12 @@ def create_app(environment: Mapping[str, str] | None = None) -> FastAPI:
     async def update_local_model(body: LocalModelAction, services: Lab):
         loaded = body.action == "load"
         if body.role == "reranker":
-            await asyncio.to_thread(services.reranker.set_loaded, body.model, loaded)
+            await services.reranker.set_loaded(body.model, loaded)
             return
         guard = services.chat.reserve() if body.role == "chat" and services.chat is not None and services.chat.runtime.local else nullcontext()
         with guard:
             async with services.ollama(body.role) as runtime:
-                capability = "completion" if body.role == "chat" else "embedding"
-                if body.model not in await runtime.installed() or capability not in await runtime.capabilities(body.model):
+                if body.model not in await runtime.installed() or body.role not in await runtime.roles(body.model):
                     raise ModelError("unknown_local_model", "Choose an installed Ollama model that supports this role.", 422)
                 await runtime.set_loaded(body.model, loaded, role=body.role)
 

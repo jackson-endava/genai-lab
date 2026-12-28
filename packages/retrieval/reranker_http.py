@@ -1,13 +1,12 @@
-import json
-import re
-from collections.abc import Mapping
+import asyncio
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
 
 from packages.documents.files import DocumentError
-from packages.inference.config import ConfigurationError, checked_url
-from packages.retrieval.contracts import RerankerInfo
 
 
 class PassageScore(BaseModel):
@@ -24,80 +23,84 @@ class RerankResponse(BaseModel):
     results: list[PassageScore] = Field(max_length=48)
 
 
-class HttpReranker:
-    configured = True
+class EncoderServer:
+    def __init__(self, name: str, revision: str, process: asyncio.subprocess.Process, directory: TemporaryDirectory):
+        self.name, self.revision, self.process, self.directory = name, revision, process, directory
+        self.client = httpx.AsyncClient(base_url="http://localhost", trust_env=False,
+                                       transport=httpx.AsyncHTTPTransport(uds=str(Path(directory.name) / "rerank.sock")))
 
-    def __init__(self, environment: Mapping[str, str]):
-        self.name = (environment.get("RERANKER_MODEL_NAME") or "").strip()
-        self.base_url = (environment.get("RERANKER_API_BASE_URL") or "").strip()
-        self.digest = (environment.get("RERANKER_MODEL_REVISION") or "").strip()
+    @property
+    def running(self) -> bool:
+        return self.process.returncode is None
 
-    def configuration(self) -> tuple[str, str]:
-        if not self.name:
-            raise DocumentError("reranker_configuration", "Set RERANKER_MODEL_NAME to the local rerank server's model ID.", 503)
-        if not re.fullmatch(r"sha256:[0-9a-f]{64}", self.digest):
-            raise DocumentError("reranker_configuration", "Set RERANKER_MODEL_REVISION to sha256:<local weights checksum>.", 503)
+    @classmethod
+    async def start(cls, executable: str, model_file: Path, name: str, revision: str):
+        directory = TemporaryDirectory(prefix="genai-rerank-", dir="/tmp")
+        socket = str(Path(directory.name) / "rerank.sock")
         try:
-            base_url = checked_url(self.base_url, "RERANKER_API_BASE_URL", local=True)
-        except ConfigurationError as error:
-            raise DocumentError("reranker_configuration", str(error), 503) from None
-        return base_url, f"http-rerank-v1:{self.digest}"
-
-    def request(self, path: str, *, body: dict | None = None, timeout: float = 5) -> dict:
-        base_url, _ = self.configuration()
+            process = await asyncio.create_subprocess_exec(
+                executable, "--model", str(model_file), "--alias", name, "--host", socket, "--reranking", "--no-webui",
+                "--n-gpu-layers", "0", "--threads", "2", "--parallel", "1", "--ctx-size", "2048",
+                "--batch-size", "2048", "--ubatch-size", "2048", "--log-disable",
+                stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+                cwd=directory.name, env={key: os.environ[key] for key in ("PATH", "LANG") if key in os.environ},
+            )
+        except OSError:
+            directory.cleanup()
+            raise DocumentError("reranker_start", "Could not start llama-server. Check the installed reranking build.", 503) from None
+        server = cls(name, revision, process, directory)
+        ready = False
         try:
-            with httpx.Client(base_url=base_url, trust_env=False, timeout=httpx.Timeout(timeout, connect=3)) as client:
-                with client.stream("GET" if body is None else "POST", path, json=body) as response:
-                    response.raise_for_status()
-                    raw = bytearray()
-                    for chunk in response.iter_bytes():
-                        if len(raw) + len(chunk) > 256 * 1024:
-                            raise DocumentError("reranker_response", "The local rerank response exceeded the size limit.", 503)
-                        raw.extend(chunk)
-                    data = json.loads(raw)
+            await asyncio.wait_for(server.wait_ready(), timeout=60)
+            ready = True
+            return server
+        except asyncio.TimeoutError:
+            raise DocumentError("reranker_start", "llama-server did not become ready in time. Check local memory and the pulled model.", 503) from None
+        finally:
+            if not ready:
+                await server.close()
+
+    async def wait_ready(self) -> None:
+        while self.running:
+            try:
+                if (await self.client.get("/health", timeout=1)).is_success:
+                    return
+            except httpx.RequestError:
+                pass
+            await asyncio.sleep(0.1)
+        raise DocumentError("reranker_start", "llama-server could not load this GGUF for reranking. Use a compatible build and model.", 503)
+
+    async def close(self) -> None:
+        try:
+            if self.running:
+                self.process.terminate()
+                try:
+                    await asyncio.wait_for(self.process.wait(), timeout=5)
+                except asyncio.TimeoutError:
+                    self.process.kill()
+                    await self.process.wait()
+        except ProcessLookupError:
+            await self.process.wait()
+        finally:
+            await self.client.aclose()
+            self.directory.cleanup()
+
+    async def score(self, query: str, passages: list[str]) -> list[float]:
+        body = {"model": self.name, "query": query, "documents": passages, "top_n": len(passages)}
+        try:
+            async with self.client.stream("POST", "/v1/rerank", json=body, timeout=httpx.Timeout(90, connect=3)) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(raw) + len(chunk) > 256 * 1024:
+                        raise DocumentError("reranker_response", "The local rerank response exceeded the size limit.", 503)
+                    raw.extend(chunk)
+                result = RerankResponse.model_validate_json(raw)
         except httpx.HTTPStatusError as error:
             status = error.response.status_code
-            if path == "/v1/rerank" and status in {404, 405, 501}:
-                raise DocumentError("reranker_endpoint", "The local server does not expose POST /v1/rerank. Start a rerank-capable server, not Ollama's chat or embedding API.", 503) from None
-            raise DocumentError("reranker_unavailable", f"The local rerank server returned HTTP {status}. Check its model and settings.", 503) from None
+            raise DocumentError("reranker_scoring", f"llama-server returned HTTP {status} while reranking. Check model compatibility and passage length.", 503) from None
         except httpx.RequestError:
-            raise DocumentError("reranker_unavailable", "Cannot reach the local rerank server. Check RERANKER_API_BASE_URL and server readiness.", 503) from None
-        except ValueError:
-            data = None
-        if not isinstance(data, dict):
-            raise DocumentError("reranker_response", "The local rerank server returned invalid JSON.", 503)
-        return data
-
-    def identify(self) -> str:
-        _, revision = self.configuration()
-        models = self.request("/v1/models").get("data")
-        if not isinstance(models, list) or not any(isinstance(model, dict) and model.get("id") == self.name for model in models):
-            raise DocumentError("unknown_reranker", "RERANKER_MODEL_NAME is not listed by the local server at GET /v1/models.", 503)
-        return revision
-
-    def check(self) -> None:
-        self.score("What is a vector index?", ["A vector index stores embeddings for similarity search."], timeout=10)
-
-    def status(self) -> RerankerInfo:
-        try:
-            return RerankerInfo(name=self.name, backend="http", available=True, enabled=True, loaded=False, revision=self.identify())
-        except DocumentError as error:
-            return RerankerInfo(name=self.name, backend="http", available=False, enabled=True, loaded=False, error=str(error))
-
-    def catalog(self) -> tuple[RerankerInfo, list[RerankerInfo]]:
-        current = self.status()
-        return current, [current] if current.available else []
-
-    def set_loaded(self, name: str, loaded: bool) -> None:
-        raise DocumentError("reranker_external_lifecycle", "Start or stop this model in the local rerank server, not in Models.", 409)
-
-    def score(self, query: str, passages: list[str], *, expected_name: str | None = None, timeout: float = 60) -> tuple[list[float], str]:
-        if expected_name is not None and expected_name != self.name:
-            raise DocumentError("reranker_changed", "The active reranker changed during search. Retry the request.", 409)
-        revision = self.identify()
-        data = self.request("/v1/rerank", body={"model": self.name, "query": query, "documents": passages, "top_n": len(passages)}, timeout=timeout)
-        try:
-            result = RerankResponse.model_validate(data)
+            raise DocumentError("reranker_unavailable", "The managed llama-server stopped or failed to score in time.", 503) from None
         except ValidationError:
             raise DocumentError("reranker_response", "The local rerank server returned invalid scores.", 503) from None
         if result.model != self.name:
@@ -105,4 +108,4 @@ class HttpReranker:
         scores = sorted((entry.index, entry.relevance_score) for entry in result.results)
         if [index for index, _ in scores] != list(range(len(passages))):
             raise DocumentError("reranker_response", "The local rerank server must return one score for every passage index.", 503)
-        return [score for _, score in scores], revision
+        return [score for _, score in scores]

@@ -17,8 +17,8 @@ export type Model = {
 export type Catalog = { provider: Provider; default_model: string; models: Model[] };
 export type ModelRole = 'chat' | 'embedding' | 'reranker';
 export type LocalModelGroup = { configured_model: string | null; models: Model[]; error: string | null };
-type LocalReranker = { name: string; backend: 'fastembed' | 'http'; available: boolean; enabled: boolean; loaded: boolean;
-  revision: string | null; error: string | null };
+type LocalReranker = { name: string; backend: 'ollama' | 'llama_cpp'; available: boolean; enabled: boolean; loaded: boolean;
+  revision: string | null; quantization: string | null; placement: string | null; error: string | null };
 export type LocalCatalog = {
   schema_version: 1;
   chat: LocalModelGroup;

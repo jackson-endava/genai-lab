@@ -67,7 +67,7 @@ Use `make bootstrap` after installing prerequisites, `make up` to start or resto
 
 **Known limitations:** Model discovery confirms the tag exists; it does not load it, run inference, or select a remote provider.
 
-**Next:** [Phase 02](../02-local-inference-and-ui/README.md#run-and-inspect) uses these stores and the installed chat model to serve Chat and the Infrastructure screen. [Phase 04](../04-advanced-rag/README.md#set-up) adds an embedding model (`all-minilm:22m`) and an optional reranker (`Xenova/ms-marco-MiniLM-L-6-v2`). Neither is needed for `make health`.
+**Next:** [Phase 02](../02-local-inference-and-ui/README.md#run-and-inspect) uses these stores and the installed chat model to serve Chat and the Infrastructure screen. [Phase 04](../04-advanced-rag/README.md#set-up) adds an Ollama embedding tag (`all-minilm:22m`) and optional reranking. Neither is needed for `make health`.
 
 ## Coding
 

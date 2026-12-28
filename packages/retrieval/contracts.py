@@ -42,11 +42,13 @@ class ModelIdentity(BaseModel):
 
 class RerankerInfo(BaseModel):
     name: str
-    backend: Literal["fastembed", "http"] = "fastembed"
+    backend: Literal["ollama", "llama_cpp"] = "ollama"
     available: bool
     enabled: bool
     loaded: bool
     revision: str | None = None
+    quantization: str | None = None
+    placement: Literal["CPU", "GPU", "CPU + GPU"] | None = None
     error: str | None = None
 
 

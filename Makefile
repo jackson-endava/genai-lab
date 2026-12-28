@@ -7,7 +7,7 @@ TRAINING_PYTHON := $(TRAINING_VENV)/bin/python
 API_PORT ?= 8000
 WEB_PORT ?= 5173
 
-.PHONY: help bootstrap up health down install-api install-reranker fetch-reranker migrate api worker install-training training-worker install-web web build-web check-docs
+.PHONY: help bootstrap up health down install-api migrate api worker install-training training-worker install-web web build-web check-docs
 
 help:
 	@printf '%s\n' 'make bootstrap  Check prerequisites and initialize local configuration.' \
@@ -15,8 +15,6 @@ help:
 		'make health     Check real database readiness and configured Ollama model.' \
 		'make down       Stop services without deleting their data.' \
 		'make install-api Set up the Python application environment.' \
-		'make install-reranker Install the optional CPU reranker dependency after install-api.' \
-		'make fetch-reranker Download the small MiniLM reranker for offline use.' \
 		'make migrate    Apply the versioned PostgreSQL schema.' \
 		'make api        Start the local FastAPI server.' \
 		'make worker     Run the local document and evaluation worker.' \
@@ -44,12 +42,6 @@ $(API_PYTHON):
 
 install-api: $(API_PYTHON)
 	@$(API_PYTHON) -m pip install -r apps/api/requirements.txt
-
-install-reranker: $(API_PYTHON)
-	@$(API_PYTHON) -m pip install 'fastembed==0.9.1'
-
-fetch-reranker: $(API_PYTHON)
-	@$(API_PYTHON) -m scripts.fetch_reranker
 
 migrate:
 	@$(API_PYTHON) -m scripts.migrate

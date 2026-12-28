@@ -1,4 +1,5 @@
 import json
+import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal
@@ -11,7 +12,8 @@ from packages.core.chat import ChatRequest, Usage
 from packages.inference.config import Selection
 
 
-OllamaRole = Literal["chat", "embedding"]
+OllamaRole = Literal["chat", "embedding", "reranker"]
+RERANKER_NAME = re.compile(r"(?:^|[^a-z0-9])rerank(?:er|ing)?(?:$|[^a-z0-9])", re.IGNORECASE)
 
 
 class ModelError(RuntimeError):
@@ -76,6 +78,26 @@ def entries(value: object) -> list[dict]:
     return [entry for entry in value if isinstance(entry, dict)]
 
 
+def ollama_roles(name: str, info: dict) -> set[OllamaRole]:
+    capabilities = info.get("capabilities")
+    if not isinstance(capabilities, list):
+        raise ModelError("ollama_capabilities", "Ollama did not report model capabilities. Update Ollama to discover models by role.")
+    metadata = info.get("model_info")
+    metadata = metadata if isinstance(metadata, dict) else {}
+    architecture = metadata.get("general.architecture")
+    tag = name.rsplit("/", 1)[-1].partition(":")[0]
+    if (any(capability in capabilities for capability in ("rerank", "reranker", "reranking"))
+            or metadata.get(f"{architecture}.pooling_type") == 4
+            or RERANKER_NAME.search(tag) or RERANKER_NAME.search(optional_text(metadata.get("general.name")) or "")):
+        return {"reranker"}
+    roles: set[OllamaRole] = set()
+    if "completion" in capabilities:
+        roles.add("chat")
+    if "embedding" in capabilities:
+        roles.add("embedding")
+    return roles
+
+
 async def sse_data(response: httpx.Response) -> AsyncIterator[str]:
     fields: list[str] = []
     async for line in response.aiter_lines():
@@ -125,15 +147,21 @@ class ModelRuntime:
             raise ModelError("ollama_capabilities", "Ollama did not report model capabilities. Update Ollama to discover models by role.")
         return capabilities
 
+    async def roles(self, name: str) -> set[OllamaRole]:
+        return ollama_roles(name, await self.request_json("POST", "api/show", json={"model": name}))
+
     async def require_completion(self, name: str, *, configured: bool = False) -> None:
-        if "completion" not in await self.capabilities(name):
+        if "chat" not in await self.roles(name):
             if configured:
-                raise ModelError("model_not_chat_capable", "LOCAL_MODEL_NAME must name an Ollama chat model. Configure embedding-only models with EMBEDDING_MODEL_NAME.")
+                raise ModelError("model_not_chat_capable", "LOCAL_MODEL_NAME must name an Ollama chat model, not an embedding model or reranker.")
             raise ModelError("model_not_chat_capable", "This Ollama model does not support chat. Choose a chat model from the model picker.", 422)
 
     async def installed(self) -> dict[str, dict]:
         models = entries((await self.request_json("GET", "api/tags")).get("models"))
         return {name: item for item in models if (name := optional_text(item.get("name")))}
+
+    async def installed_digest(self, name: str) -> str | None:
+        return optional_text((await self.installed()).get(name, {}).get("digest"))
 
     async def describe(self, installed: dict[str, dict]) -> list[ModelInfo]:
         if not installed:
@@ -158,9 +186,8 @@ class ModelRuntime:
         return sorted(inventory, key=lambda model: model.name)
 
     async def available(self, role: OllamaRole) -> list[ModelInfo]:
-        capability = "completion" if role == "chat" else "embedding"
         installed = await self.installed()
-        return await self.describe({name: item for name, item in installed.items() if capability in await self.capabilities(name)})
+        return await self.describe({name: item for name, item in installed.items() if role in await self.roles(name)})
 
     async def discover(self, *, requested: str | None = None) -> list[ModelInfo]:
         name = self.selection.model

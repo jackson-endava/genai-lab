@@ -146,16 +146,32 @@ export function Models({ chat, selected, modelError, onSelect, onRefresh }: {
       </>}
       {reranker && <section className="surface model-role" aria-label="Reranker models">
         <div className="panel-heading"><h2><ListOrdered size={17} /> Reranker models</h2>
-          <span className="quiet">{reranker.backend === 'http' ? 'Local server' : 'FastEmbed / CPU'}</span></div>
+          <span className="quiet">Ollama</span></div>
+        {rerankers.length > 0 && <div className="model-bar">
+          <div className="model-selection">
+            <label htmlFor="active-reranker">Active reranker</label>
+            <div className="select-wrap">
+              <select id="active-reranker" value={rerankers.some(entry => entry.enabled) ? reranker.name : ''}
+                disabled={actions.disabled || pending !== null || !rerankers.some(entry => entry.available)}
+                onChange={event => void change({ role: 'reranker', name: event.target.value, loaded: false })}>
+                <option value="" disabled>Select an installed reranker</option>
+                {rerankers.map(entry => <option key={entry.name} value={entry.name} disabled={!entry.available}>{entry.name}</option>)}
+              </select><ChevronDown size={14} aria-hidden="true" />
+            </div>
+          </div>
+        </div>}
         {rerankers.length ? <ul className="service-list model-list">{rerankers.map(entry => <li key={entry.name}>
           <div className="model-entry"><strong>{entry.name}</strong><p className="quiet model-details">
-            <span>{entry.backend === 'http' ? 'Managed by rerank server' : entry.loaded ? 'Loaded' : 'Cached'}</span>
+            <span>{entry.loaded ? 'Loaded' : entry.available ? 'Not loaded' : 'Unavailable'}</span>
+            <span>{entry.backend === 'ollama' ? 'Ollama' : 'llama.cpp'}</span>
+            {entry.placement && <span>{entry.placement}</span>}{entry.quantization && <span>{entry.quantization}</span>}
             {entry.enabled && <span>Selected for live retrieval</span>}
             {entry.revision && <span title={entry.revision}>Revision {entry.revision.split(':').at(-1)?.slice(0, 8)}</span>}
-          </p></div>
-          {entry.backend !== 'http' && <ModelAction change={{ role: 'reranker', name: entry.name, loaded: entry.loaded }} {...actions} />}
-        </li>)}</ul> : <p className="quiet padded">{reranker.backend === 'http' ? 'No configured model listed by the local rerank server.' : 'No compatible reranker snapshots in the local cache.'}</p>}
-        {reranker.error && (reranker.enabled || !rerankers.length) && <ModelIssue message={reranker.error} />}
+          </p>{entry.error && <p className="quiet">{entry.error}</p>}</div>
+          <ModelAction {...actions} disabled={actions.disabled || (!entry.available && !entry.loaded)}
+            change={{ role: 'reranker', name: entry.name, loaded: entry.loaded }} />
+        </li>)}</ul> : <p className="quiet padded">No installed Ollama rerankers.</p>}
+        {reranker.error && !rerankers.some(entry => entry.name === reranker.name) && <ModelIssue message={reranker.error} />}
       </section>}
     </div>
   </>;
