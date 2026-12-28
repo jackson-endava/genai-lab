@@ -210,7 +210,7 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
           ...(caching ? { cache: true, temperature: 0 } : {}),
           messages: withDocuments || trainedModel || caching ? [{ role: 'user', content: prompt }] : conversation(turns, prompt),
           prompts: { system: useSystemPrompt ? 'active' : null, document: withDocuments && useDocumentPrompt ? 'active' : null },
-          ...(withDocuments ? { retrieval: { rerank: rerank && Boolean(retrieval?.reranker_model) } } : {}),
+          ...(withDocuments ? { retrieval: { top_k: 1, rerank: rerank && Boolean(retrieval?.reranker_model) } } : {}),
         }) });
       if (!completed) throw new Error('The stream ended before the model finished.');
     } catch (issue) {
@@ -258,7 +258,6 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
             <article className="user-message"><p className="message-name">You</p><p>{turn.prompt}</p></article>
             <article className="assistant-message">
               <p className="message-name">{turn.model}</p>
-              {turn.answer && <p>{turn.answer}</p>}
               {turn.status === 'complete' && Boolean(turn.grounded?.citations.length) && <ul className="citation-list" aria-label="Source citations">
                 {turn.grounded?.citations.map(citation => <li key={citation.number}>
                   <a href={sourceUrl(citation.document_id, citation.version_id, citation)} target="_blank" rel="noopener noreferrer">
@@ -267,6 +266,7 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
                   </a>
                 </li>)}
               </ul>}
+              {turn.answer && <p>{turn.answer}</p>}
               {turn.status === 'failed' ? <p className="trace-error" role="alert">{turn.error ?? 'Response incomplete'}</p> :
                 turn.status !== 'complete' && <p className="quiet" role="status">{
                 turn.status === 'streaming' ? turn.answer ? 'Streaming...' : 'Waiting for model...' :

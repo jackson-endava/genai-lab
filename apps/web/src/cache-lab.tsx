@@ -108,6 +108,11 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
   const selectedSource = source === 'model' || (source === 'document' && documentsAvailable && documentId !== '');
   const ready = Boolean(stats?.enabled && model && selectedSource);
   const validSettings = outputTokens.valid && (!documentId || (Number.isInteger(top) && top >= 1 && top <= 8));
+  const cacheStatus = loadError ? 'Cache status unavailable'
+    : !stats ? 'Checking cache status...'
+    : !stats.enabled ? 'Cache disabled (CACHE_ENABLED is off)'
+    : stats.error ? 'Cache enabled, stats incomplete'
+    : `TTL ${stats.ttl_seconds} s / cosine ${stats.minimum_similarity.toFixed(2)}`;
 
   useEffect(() => {
     const abort = new AbortController();
@@ -190,7 +195,7 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
   return <>
     <header className="page-heading">
       <div><p className="eyebrow">Workbench</p><h1>Cache Lab</h1></div>
-      <div className="evaluation-actions"><span className="quiet">{stats?.enabled ? `TTL ${stats.ttl_seconds} s / cosine ${stats.minimum_similarity.toFixed(2)}` : 'Cache disabled'}</span>
+      <div className="evaluation-actions"><span className="quiet" role="status">{cacheStatus}</span>
         <button className="icon-button" type="button" title="Refresh cache data" aria-label="Refresh cache data" disabled={busy !== null}
           onClick={() => setRevision(value => value + 1)}><RefreshCw size={15} /></button></div>
     </header>

@@ -31,6 +31,7 @@ In **Evaluation Studio > Runs**, check the worker status. New comparisons start 
 
 - **Sampling:** **Temperature** defaults to the generator's lowest supported value (usually `0`), and **Max tokens** to its output budget, or `192` when none is reported. Edit within the selected model's range or clear either field for automatic selection. **Worker default** and automatic runs resolve the settings from the worker's model when execution starts. Both arms share the frozen settings, including on retry.
 - **A retry cannot change frozen inputs.** Check the run overview for setup or model errors and open individual case results for each arm's failure. Retry after fixing a temporary dependency problem; start a new comparison to change an already pinned model, policy, or index.
+- **No answer text:** Open the failed arm's **Chat trace** and inspect **Generation**. If the provider hit an output token limit before returning text, start a new comparison and clear **Max tokens** for the model default or raise it within the model's range. If no token limit was reported, check the rendered template and try a prompt that asks for a direct answer or another chat model. A failed arm is not scored as a regression.
 - **A score reflects the labels, not general model quality.** Checks use rules and lexical overlap, not a model judge. One to three repeats show observed variation, not a statistical guarantee. Inspect answers and citations before promotion. Wall times include runtime and storage overhead and can vary with model warm-up.
 
 ## Local Walkthrough

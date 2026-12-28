@@ -5,6 +5,7 @@ from uuid import UUID
 
 from packages.documents.files import DocumentError
 from packages.retrieval.contracts import Candidate, Comparison, EmbeddingInventory, SearchOptions, SearchResult, StoredIndex
+from packages.retrieval.grounding import evidence_terms, passage_terms
 from packages.retrieval.ranking import bm25, fuse
 from packages.retrieval.reranker import OllamaReranker
 from packages.retrieval.runtime import RetrievalRuntime, collection_for
@@ -47,7 +48,7 @@ class SearchService:
         await self.store.ensure_active(list(set(first.index_ids + second.index_ids)))
         return Comparison(left=first, right=second)
 
-    async def search(self, query: str, options: SearchOptions) -> SearchResult:
+    async def search(self, query: str, options: SearchOptions, *, prefer_full_match: bool = False) -> SearchResult:
         options = await self.with_default_mode(options)
         model = await self.runtime.identify()
         reranker_name = self.reranker.name if options.rerank else None
@@ -110,6 +111,8 @@ class SearchService:
             ranking = [candidate for _, candidate in sorted(zip(scores, candidates), key=lambda entry: -entry[0])]
             timings["rerank"] = (perf_counter() - started) * 1000
 
+        if prefer_full_match and (wanted := evidence_terms(query)):
+            ranking = sorted(ranking, key=lambda candidate: wanted <= passage_terms(candidate.text), reverse=True)
         selected = ranking[:options.top_k]
         if options.expand_parents and options.mode == "hierarchical" and selected:
             started = perf_counter()

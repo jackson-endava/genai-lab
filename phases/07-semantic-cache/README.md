@@ -16,7 +16,9 @@ CACHE_MAX_ENTRIES=128
 make up migrate
 ```
 
-The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revisions and invalidation history. The [cleanup migration](../../infra/migrations/0009_cache_cleanup.sql) allows removing history rows from view without reverting their revisions. Run `make api` and `make web` in separate terminals. The on-demand worker indexes saved jobs; use `make worker` if configured for manual mode or continuous inbox watching. Lookup is owned by the API. Keep embedding and artifact settings the same on the API and worker. `CACHE_ENABLED=0` (default) bypasses reuse.
+The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revisions and invalidation history. The [cleanup migration](../../infra/migrations/0009_cache_cleanup.sql) allows removing history rows from view without reverting their revisions. Run `make api` and `make web` in separate terminals. The on-demand worker indexes saved jobs; use `make worker` if configured for manual mode or continuous inbox watching. Lookup is owned by the API. Keep embedding and artifact settings the same on the API and worker.
+
+**Cache disabled with healthy Redis:** `make up` starts Redis but does not turn on answer caching in the API. `CACHE_ENABLED=0` or an unset value bypasses reuse. Set `CACHE_ENABLED=1` in the root `.env` and restart the API; an exported shell value overrides `.env`. `CACHE_ENABLED=1 make api` enables caching only for that launch. **Cache status unavailable** instead means the stats request failed; check the displayed error and refresh the view once it is resolved.
 
 `CACHE_TTL_SECONDS` bounds how long an entry can be reused, and `CACHE_MAX_ENTRIES` bounds storage. Redis stores exact answers; Qdrant proposes semantic matches; PostgreSQL tracks the revisions and invalidations used to decide whether an entry is still eligible.
 

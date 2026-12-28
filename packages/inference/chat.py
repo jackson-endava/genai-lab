@@ -336,6 +336,7 @@ class ChatService:
             started = True
             yield "run", trace.run
             yield "span", await trace.record("request", "running")
+            generation_usage = generation_reason = None
             try:
                 policy = input_policy = None
                 if governance:
@@ -464,7 +465,7 @@ class ChatService:
                             if original.grounding_version != GROUNDING_VERSION:
                                 raise ModelError("replay_grounding_changed", "The original grounding implementation is unavailable.", 409)
                             await self.retrieval.store.ensure_active(replay.evidence.index_ids)
-                        result = await self.retrieval.search(query, request.retrieval)
+                        result = await self.retrieval.search(query, request.retrieval, prefer_full_match=request.retrieval.top_k == 1)
                         if replay:
                             replay.check_retrieval(RetrievalEvidence.from_result(result))
                     unindexed = not result.index_ids and await self.retrieval.store.has_parsed_sources(request.retrieval)
@@ -519,8 +520,7 @@ class ChatService:
                         yield "span", await trace.record(stage, "succeeded", snapshot=snapshot, prompt=used or system_use)
                     stage = "generation"
                     yield "span", await trace.record(stage, "running")
-                    usage = None
-                    reason = None
+                    finish_reason = None
                     has_text = False
                     output_size = 0
                     if model.artifact_id is not None:
@@ -541,15 +541,21 @@ class ChatService:
                                         raise PolicyError("policy_answer_limit", "The answer exceeded the local output-check limit.", 422)
                                     output.append(chunk.text)
                             if chunk.finished:
-                                usage = chunk.usage
-                                finished_normally = chunk.finish_reason == "stop"
-                                if chunk.finish_reason is not None:
-                                    reason = COMPLETION_REASONS[chunk.finish_reason]
+                                generation_usage = chunk.usage
+                                finish_reason = chunk.finish_reason
+                    finished_normally = finish_reason == "stop"
+                    generation_reason = COMPLETION_REASONS[finish_reason] if finish_reason is not None else None
                     if not has_text and result is None:
-                        raise ModelError("empty_answer", "The selected model finished without returning answer text.")
+                        if finish_reason == "length":
+                            message = "The selected model reached an output token limit before returning answer text."
+                            action = "Start a new comparison with more Max tokens" if pinned else "Increase Max tokens"
+                        else:
+                            message = "The selected model finished without returning answer text."
+                            action = "Start a new comparison with a prompt that asks for a direct answer" if pinned else "Ask for a direct answer"
+                        raise ModelError("empty_answer", f"{message} {action}, or choose a different chat model.")
                     if pinned and (await self.resolve_model(model.name)).version != pinned.model.digest:
                         raise ModelError("evaluation_model_changed", "The model digest changed during evaluation.", 409)
-                    completion = await trace.record(stage, "succeeded", usage=usage, reason=reason)
+                    completion = await trace.record(stage, "succeeded", usage=generation_usage, reason=generation_reason)
                     generation_ms = completion.duration_ms or 0
                     yield "span", completion
                 else:
@@ -620,7 +626,9 @@ class ChatService:
                     error = ModelError("replay_evidence_changed", "A recorded source version is no longer active. Start a new Chat run.", 409)
                 problem = Problem(code=error.code, message=str(error))
                 if stage not in trace.finished:
-                    yield "span", await trace.record(stage, "failed", problem=problem, snapshot=snapshot)
+                    yield "span", await trace.record(stage, "failed", problem=problem, snapshot=snapshot,
+                                                     usage=generation_usage if stage == "generation" else None,
+                                                     reason=generation_reason if stage == "generation" else None)
                 for pending in trace.ids:
                     if pending != "request" and pending not in trace.finished:
                         yield "span", await trace.record(pending, "skipped", reason="The chat ended before this stage started.")

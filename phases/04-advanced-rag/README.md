@@ -43,7 +43,7 @@ Stop any previous API and worker for this database, then run `make api` and `mak
 ## Limits and Defaults
 
 - **The index must match the embedding model.** If the embedding tag, digest, or dimensions changed, reindex the active version before searching. Changing only the reranker does not require reindexing. A requested rerank that fails reports an error instead of silently returning the original ranking.
-- **Retrieval is bounded.** Ask one specific question of at most 1,200 characters. Retrieval returns 1-8 passages, with a default of 3, not the whole library. Document Chat uses only the current question; it does not send earlier turns.
+- **Chat uses one passage.** Ask one specific question of at most 1,200 characters. Chat ranks a shortlist and selects one passage, preferring one that covers the full topic in its text when available. It uses only the current question, not earlier turns. Retrieval Lab and the search API still allow 1-8 results and default to 3.
 - **A citation is not a guarantee.** Generation needs supporting evidence and enough output budget. Unsupported or incomplete generation can yield a labeled source excerpt; with no suitable evidence, Chat abstains. Open the citations to verify important claims, and check the **Retrieval** or **Grounding** span when the result is unexpected.
 
 ## Local Walkthrough
@@ -57,7 +57,7 @@ Use a disposable source for the replacement and deletion exercise.
 
 ## Use in Chat and Traces
 
-**Use documents** sends the current question through local retrieval and uses the active indexes as evidence. **Rerank** rescores the candidates if the optional reranker is configured. Open a numbered citation to read the exact passage. In **Run trace**, select **Retrieval** for the ranking and index versions, then **Grounding** to see whether Chat used a generated answer, a labeled source excerpt, or an abstention. Do not expect a citation just because a file was uploaded: the active version must be indexed and support the question.
+**Use documents** searches active indexes. **Rerank** rescores the candidates if the optional reranker is configured. From the selected passage (or its expanded parent), Chat gives the model one supporting excerpt and asks it to explain the answer. A validated reply shows the numbered source link above the explanation. Open it to see the exact cited text. In **Run trace**, select **Retrieval** for the shortlist and final rank, then **Grounding** to distinguish a generated answer from a labeled source excerpt or abstention. The active document version must be indexed and support the question.
 
 **Maintenance:** With the study note still indexed, check **Embedding inventory** under Knowledge Base. Each layout should show matching stored/expected vector counts. Change **Default chunking strategy**, confirm the rebuild, and click **Run**. The new default applies once the worker verifies the rebuilt indexes. On a disposable library, use **Flush Knowledge Base**, type `DELETE ALL`, then click **Run**. Expect no source rows, versions, chunks, or owned vectors, and no managed copies for purged documents. Chat runs and inbox originals remain. See the [Knowledge Base workflow](../../docs/workflows/knowledge-base.md) for recovery steps.
 
