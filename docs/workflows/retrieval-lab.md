@@ -12,18 +12,16 @@ The [Bedrock study note](../../examples/bedrock-study-note.md) provides a small 
 
 ## Select an Ollama Reranker
 
-1. Use a tag already in `ollama list`, or pull one explicitly:
+1. Use a tag already in `ollama list`, or choose an [Ollama-pulled model](../../README.md#choose-local-ollama-models). For example:
 
 	```bash
 	ollama pull dengcao/Qwen3-Reranker-0.6B:Q8_0
 	```
 
-	`qllama/bge-reranker-v2-m3:q4_k_m` and `qllama/bge-reranker-v2-m3:q8_0` are encoder choices. No model is downloaded when you open Models or select a tag.
+	A successful pull does not verify scoring. Check the [Qwen3 probability requirements](../../README.md#qwen3-missing-yes-or-no-probabilities) or the [BGE and Jina encoder setup](../../README.md#set-up-bge-or-jina-encoder-scoring) before loading a model. No model is downloaded when you open Models or select a tag.
 2. In [Models](http://127.0.0.1:5173/models), click **Refresh** and select the tag in **Active reranker**, or use its **Load** button. Rerankers are separated from Chat and embeddings even when Ollama advertises them as `completion`. Check the status under **Reranker models**. **Unload** releases memory but keeps the selection for on-demand use.
 3. If you want the same default after API restart or in a standalone worker, set `RERANKER_MODEL_NAME` in the root `.env` to the exact tag from `ollama list`. Restart the API and any standalone worker. The lab records the pulled model's digest automatically; no manual SHA or server URL is needed.
 4. Compare the same indexed question with **Rerank** off and on in Retrieval Lab. Check scores and the revision on the reranked side. In Chat, turn on **Use documents** and **Rerank**, and turn off **Use cache** to see retrieval on every request.
-
-**Runtime requirements:** Qwen3 text rerankers use Ollama's token probabilities for the exact `yes` and `no` answers. Use an Ollama version that supports `logprobs` and `top_logprobs`; if either token is missing, the lab reports an error instead of guessing. BGE and other compatible rank-pooling GGUFs need a reranking-capable [llama.cpp build](https://github.com/ggml-org/llama.cpp/releases) with `llama-server` on the API and worker's `PATH`. The lab starts and stops that scorer over a private Unix socket, using the existing Ollama weight file on CPU. You do not start a separate server or convert the model.
 
 **If the encoder weights are unreadable:** Ollama may run as a separate system user. The lab needs read access to that pulled GGUF. If it is inaccessible, run Ollama as your user with a user-owned store, not by opening permissions on the system store. For example, start this in a separate terminal without stopping an existing system service:
 
