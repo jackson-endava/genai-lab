@@ -17,7 +17,7 @@ To practice alongside an existing lab, use a separate Compose project and unused
 	MODEL_DEVICE=cpu
 	EMBEDDING_MODEL_NAME=all-minilm:22m
 	EMBEDDING_MODEL_BASE_URL=http://127.0.0.1:11434
-	RERANKER_MODEL_NAME=hf.co/gpustack/jina-reranker-v1-tiny-en-GGUF:Q4_K_M
+	RERANKER_MODEL_NAME=qwen2.5:0.5b
 	CACHE_ENABLED=1
 	TRAINING_DEVICE=cpu
 	```

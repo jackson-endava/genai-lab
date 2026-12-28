@@ -62,7 +62,7 @@ The reference options below describe the design space, not mandatory downloads. 
 - **LLM runtime:** Ollama (or a compatible local runtime behind a provider adapter), plus an optional OpenAI-compatible remote API adapter; select providers only through explicit environment configuration.
 - **Primary generator:** a small quantized open-weight instruction model (for example a Qwen 3–4B class model); select an available tag after validating runtime compatibility. Allow larger models optionally through configuration, not hardware assumptions.
 - **Embedding model:** Qwen3-Embedding-0.6B or another installed Ollama embedding tag. Use Ollama's automatic GPU placement with CPU fallback.
-- **Reranker:** Qwen3-Reranker-0.6B or BGE-reranker-v2-m3 on CPU.
+- **Reranker:** An installed local Ollama text model, including the same instruction model used for Chat or a compatible Qwen3 text reranker. The lab asks for a relevance judgment without a second inference runtime.
 - **Vector index:** Qdrant; **metadata and versions:** PostgreSQL; **cache:** Redis for exact cache plus Qdrant for semantic candidates; **files:** local filesystem.
 - **Document processing:** PyMuPDF for text PDFs; page rendering / local OCR or VLM for scanned PDFs.
 - **Guardrails:** deterministic policies plus Presidio and optional small classifiers. Do not assume classifiers are perfectly reliable.
@@ -95,7 +95,7 @@ MODEL_API_BASE_URL=
 MODEL_API_NAME=
 MODEL_API_KEY=
 EMBEDDING_MODEL_NAME=      # chosen small local embedding model
-RERANKER_MODEL_NAME=       # chosen small local reranker
+RERANKER_MODEL_NAME=       # installed local Ollama text-generation tag
 MODEL_DEVICE=auto          # auto|cpu|cuda; detect support at runtime
 MODEL_MAX_CONCURRENT=1
 ```

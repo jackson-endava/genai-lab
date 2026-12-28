@@ -42,7 +42,7 @@ class ModelIdentity(BaseModel):
 
 class RerankerInfo(BaseModel):
     name: str
-    backend: Literal["ollama", "llama_cpp"] = "ollama"
+    backend: Literal["ollama"] = "ollama"
     available: bool
     enabled: bool
     loaded: bool

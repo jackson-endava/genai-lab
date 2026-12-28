@@ -25,7 +25,7 @@ make up migrate
 
 `all-minilm:22m` is about 45 MB and produces 384-dimensional embeddings. It appears under **Embedding models** in [Models](http://127.0.0.1:5173/models). Ollama chooses placement automatically: it uses the GPU when supported and falls back to CPU otherwise. **Models** shows the actual placement while loaded. Leave `EMBEDDING_MODEL_NAME` blank to keep Phase 03 parse-only behavior.
 
-**Optional reranking:** Pull a tag with `ollama pull`, then select it under **Models > Active reranker**. For a small encoder example, use `hf.co/gpustack/jina-reranker-v1-tiny-en-GGUF:Q4_K_M` (about 33 MB), or use a tag you already pulled. See [Select an Ollama Reranker](../../docs/workflows/retrieval-lab.md#select-an-ollama-reranker) for Qwen3 and BGE prerequisites and the [Models workflow](../../docs/workflows/model-and-training.md) for load controls. Set `RERANKER_MODEL_NAME` to the exact tag for a default shared by the API and worker. Leave it blank and don't load a reranker for RRF alone.
+**Optional reranking:** Reuse `qwen2.5:0.5b` from Chat, or pull another supported Ollama text-generation tag. Choose it under **Models > Active reranker**. See [Select an Ollama Reranker](../../docs/workflows/retrieval-lab.md#select-an-ollama-reranker) and the [Models workflow](../../docs/workflows/model-and-training.md) for model and load controls. Set `RERANKER_MODEL_NAME` to the exact tag for a default shared by the API and worker. Leave it blank and don't load a reranker for RRF alone.
 
 Stop any previous API and worker for this database, then run `make api` and `make web` in separate terminals. The API starts a worker for saved indexing jobs. Use `make worker` in manual mode or to watch the inbox continuously; keep embedding, reranker, and artifact settings the same as the API. Open [Retrieval Lab](http://127.0.0.1:5173/retrieval-lab). Verify **Local embeddings** and, if configured, **Local reranker** under Infrastructure, or run `curl -fsS http://127.0.0.1:8000/api/health`.
 
@@ -65,8 +65,8 @@ Use a disposable source for the replacement and deletion exercise.
 
 ## Coding
 
-**Tools used:** Ollama embeddings and model inventory, Qdrant, PostgreSQL, Python BM25 and reciprocal rank fusion (RRF), and Ollama or managed llama.cpp scoring for optional reranking.
+**Tools used:** Ollama embeddings, model inventory, and text scoring; Qdrant; PostgreSQL; and Python BM25 and reciprocal rank fusion (RRF).
 
 - **Build indexes:** [Chunking](../../packages/retrieval/chunking.py) produces fixed, semantic, and parent-child layouts with source offsets. The [index builder](../../packages/retrieval/index.py) embeds the chunks, stages their vectors, and verifies counts in Qdrant before the document worker activates the version.
-- **Rank evidence:** The [search service](../../packages/retrieval/search.py) selects compatible active indexes, calls [BM25 and RRF](../../packages/retrieval/ranking.py), and asks the [Ollama tag scorer](../../packages/retrieval/reranker.py) to rerank the shortlist when selected. The scorer records the installed tag's revision; the [managed encoder runtime](../../packages/retrieval/reranker_http.py) maps scores back to the original passages.
+- **Rank evidence:** The [search service](../../packages/retrieval/search.py) selects compatible active indexes, calls [BM25 and RRF](../../packages/retrieval/ranking.py), and asks the [Ollama tag scorer](../../packages/retrieval/reranker.py) to judge the shortlist when selected. The scorer records the installed tag's revision and leaves the fused order intact for ties.
 - **Use and inspect evidence:** [Grounding](../../packages/retrieval/grounding.py) builds a bounded evidence prompt and validates the model's answer against the supplied citation options. The [retrieval API](../../apps/api/retrieval.py) and [Retrieval Lab](../../apps/web/src/retrieval.tsx) expose search comparisons without generating an answer.

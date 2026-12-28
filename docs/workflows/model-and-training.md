@@ -8,7 +8,7 @@
 
 **State and decisions:** Loading an embedding tag does not change the embedding identity used for retrieval. Configure `EMBEDDING_MODEL_NAME` identically in the API and worker; reindex when changing it. Ollama prefers an available GPU for embeddings and falls back to CPU. **Active reranker** or **Load** selects a pulled tag for the running API. **Unload** releases it without clearing the selection. Use `RERANKER_MODEL_NAME` in `.env` for a default shared with the worker. Selecting a model does not download weights.
 
-**Add a reranker:** Use `ollama pull` and refresh Models. See the [reranker setup](retrieval-lab.md#select-an-ollama-reranker) for Qwen3's Ollama requirements and BGE's managed llama.cpp prerequisites. A pulled tag can appear in the list even when the corresponding scorer cannot load it.
+**Add a reranker:** Reuse an installed local chat model, or pull another text-generation tag and refresh Models. Load checks that it can return a relevance judgment through Ollama before selecting it. See [reranker setup](retrieval-lab.md#select-an-ollama-reranker) for model choices and the expected scores.
 
 **Failures and retry:** If a tag is missing, check `ollama list` against the server configured in the lab. If a reranker is unavailable, check the per-model error. An unsuccessful load does not replace the selected reranker. `GET /api/models/local` reports the three roles and their load state; `POST /api/models/local/state` accepts a model, a role (`chat`, `embedding`, or `reranker`), and `load` or `unload`. The [inference runtime](../../packages/inference/runtime.py) and [reranker](../../packages/retrieval/reranker.py) validate model operations.
 

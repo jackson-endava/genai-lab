@@ -154,7 +154,7 @@ export function Models({ chat, selected, modelError, onSelect, onRefresh }: {
               <select id="active-reranker" value={rerankers.some(entry => entry.enabled) ? reranker.name : ''}
                 disabled={actions.disabled || pending !== null || !rerankers.some(entry => entry.available)}
                 onChange={event => void change({ role: 'reranker', name: event.target.value, loaded: false })}>
-                <option value="" disabled>Select an installed reranker</option>
+                <option value="" disabled>Select an installed Ollama model</option>
                 {rerankers.map(entry => <option key={entry.name} value={entry.name} disabled={!entry.available}>{entry.name}</option>)}
               </select><ChevronDown size={14} aria-hidden="true" />
             </div>
@@ -162,15 +162,14 @@ export function Models({ chat, selected, modelError, onSelect, onRefresh }: {
         </div>}
         {rerankers.length ? <ul className="service-list model-list">{rerankers.map(entry => <li key={entry.name}>
           <div className="model-entry"><strong>{entry.name}</strong><p className="quiet model-details">
-            <span>{entry.loaded ? 'Loaded' : entry.available ? 'Not loaded' : 'Unavailable'}</span>
-            <span>{entry.backend === 'ollama' ? 'Ollama' : 'llama.cpp'}</span>
+            <span>{!entry.available ? 'Unavailable' : entry.loaded ? 'Loaded' : 'Not loaded'}</span>
             {entry.placement && <span>{entry.placement}</span>}{entry.quantization && <span>{entry.quantization}</span>}
             {entry.enabled && <span>Selected for live retrieval</span>}
             {entry.revision && <span title={entry.revision}>Revision {entry.revision.split(':').at(-1)?.slice(0, 8)}</span>}
           </p>{entry.error && <p className="quiet">{entry.error}</p>}</div>
-          <ModelAction {...actions} disabled={actions.disabled || (!entry.available && !entry.loaded)}
+          <ModelAction {...actions} disabled={actions.disabled || !entry.available}
             change={{ role: 'reranker', name: entry.name, loaded: entry.loaded }} />
-        </li>)}</ul> : <p className="quiet padded">No installed Ollama rerankers.</p>}
+        </li>)}</ul> : <p className="quiet padded">No installed Ollama text-generation models for reranking.</p>}
         {reranker.error && !rerankers.some(entry => entry.name === reranker.name) && <ModelIssue message={reranker.error} />}
       </section>}
     </div>
