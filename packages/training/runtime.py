@@ -12,6 +12,7 @@ from packages.observability.contracts import Problem
 from packages.training.artifacts import archive_weights, artifact_root, verify_artifact
 from packages.training.contracts import (DEFAULT_MODELS, TRAINED_MODEL_PREFIX, AdapterCompletion, AdapterGeneration, Artifact, Backend,
                                          ArtifactExport, EnableTraining, HubCheckInput, HubCompatibility, Job, JobInput, Recipe, TrainingError, hub_max_mib)
+from packages.training.datasets import DatasetUpload
 from packages.training.store import TRAINING_QUEUE_LOCK, TrainingStore
 
 
@@ -162,16 +163,16 @@ class TrainingRuntime:
                             pass
                         await process.wait()
 
-    async def queue(self, key: UUID, *, body: JobInput | None = None, dataset_bytes: bytes | None = None,
+    async def queue(self, key: UUID, *, body: JobInput | None = None, upload: DatasetUpload | None = None,
                     retry_of: UUID | None = None, artifact_id: UUID | None = None) -> Job:
         if body is not None and body.huggingface_model and not hub_max_mib(self.settings):
             raise TrainingError("hub_downloads_disabled", "Public Hub access is disabled in local configuration.", 422)
         if not (await self.store.backend()).ready:
             self.require_python()
-        job = await self.store.enqueue(key, body=body, dataset_bytes=dataset_bytes, retry_of=retry_of, artifact_id=artifact_id)
+        job = await self.store.enqueue(key, body=body, upload=upload, retry_of=retry_of, artifact_id=artifact_id)
         if job.status in {"queued", "running"}:
             recipe = job.config_snapshot.recipe
-            await self.enable(EnableTraining(kind=recipe.kind, base_model_id=recipe.base_model_id or DEFAULT_MODELS[recipe.kind]))
+            await self.enable(EnableTraining(base_model_id=recipe.base_model_id or DEFAULT_MODELS["adapter"]) if recipe.text_generation else EnableTraining())
         return job
 
     async def enable(self, body: EnableTraining) -> None:
@@ -195,10 +196,7 @@ class TrainingRuntime:
             if self.process is None or self.process.returncode is not None:
                 raise TrainingError("training_not_managed", "Only a worker started in Model Lab can be stopped here.", 409)
             await database.execute(TRAINING_QUEUE_LOCK)
-            pending = await (await database.execute(
-                "SELECT 1 FROM lab_training_jobs JOIN lab_runs USING (run_id) WHERE status = 'running' LIMIT 1",
-            )).fetchone()
-            if pending:
+            if await self.store.pending(database):
                 raise TrainingError("training_jobs_pending", "Wait for queued and running training jobs to finish before stopping the worker.", 409)
             await self.close_worker()
 

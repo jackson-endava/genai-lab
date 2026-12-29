@@ -10,9 +10,10 @@ import psycopg
 from packages.observability.contracts import Problem, SpanStatus
 from packages.training.artifacts import tree_digest, verify_artifact
 from packages.training.contracts import Artifact, Backend, Job, JobSpan, LossPoint, Recipe, Stage, TrainingError
-from packages.training.datasets import parse_dataset
-from packages.training.engine import compare, fit
+from packages.training.datasets import DatasetError, dataset_directory, dataset_file, parse_dataset
+from packages.training.engine import compare, fit, validate_hub_settings
 from packages.training.hub import inspect_checkpoint
+from packages.training.imports import open_dataset
 from packages.training.store import TrainingStore, now
 
 
@@ -88,8 +89,10 @@ class TrainingWorker:
             checkpoint = await asyncio.to_thread(inspect_checkpoint, recipe, self.settings)
             recipe = recipe.model_copy(update={"huggingface_revision": checkpoint.revision})
             await self.store.pin_recipe(trace.job.run_id, recipe)
-            with TemporaryDirectory(prefix="genai-hub-") as temporary:
+            with TemporaryDirectory(prefix=".hub-", dir=self.root) as temporary:
                 weights = Path(temporary)
+                await asyncio.to_thread(checkpoint.download_config, weights)
+                await asyncio.to_thread(validate_hub_settings, recipe, weights)
                 await asyncio.to_thread(checkpoint.download, weights)
                 counts = await asyncio.to_thread(fit, dataset, recipe, device, output, record, lambda: record(None), weights)
         else:
@@ -97,18 +100,41 @@ class TrainingWorker:
         await trace.record("train", "succeeded")
         return *counts, recipe
 
-    async def process(self, job: Job, raw: bytes) -> None:
+    async def process(self, job: Job, raw: bytes | None) -> None:
         trace = JobTrace(self.store, job)
         snapshot = job.config_snapshot
         recipe = snapshot.recipe
         device = self.backend.device
         artifact = None
         registration = None
+        workspace = None
+        uploaded = None
         await trace.record("request", "running")
         try:
             await trace.record("validate", "running")
-            dataset, summary = await asyncio.to_thread(parse_dataset, raw, snapshot.recipe.kind, snapshot.recipe.profile.modality)
-            if summary != snapshot.dataset:
+            if snapshot.operation == "train" and not recipe.text_generation:
+                raise TrainingError("incompatible_base_model", "This old recipe cannot be retrained. Select a causal text model for a new job.", 422)
+            if snapshot.dataset_import is not None:
+                directory = dataset_directory(self.root)
+                directory.mkdir(mode=0o700, exist_ok=True)
+                workspace = TemporaryDirectory(prefix=".rows-", dir=directory)
+                if raw is None:
+                    source = dataset_file(self.root, snapshot.dataset.digest)
+                    if not source.is_file():
+                        raise DatasetError("The pinned upload is missing. Check the training directory or upload the dataset again.")
+                else:
+                    source = Path(workspace.name) / "bundled.json"
+                    await asyncio.to_thread(source.write_bytes, raw)
+                uploaded = await asyncio.to_thread(open_dataset, source, Path(workspace.name) / "rows.sqlite",
+                                                   snapshot.dataset, snapshot.dataset_import, snapshot.dataset_split)
+                dataset, summary = uploaded, uploaded.summary
+            elif raw is not None:
+                dataset, summary = await asyncio.to_thread(parse_dataset, raw, recipe.kind, recipe.profile.modality)
+            else:
+                raise DatasetError("The pinned training dataset is missing.")
+            if uploaded is not None and not snapshot.dataset.train_examples:
+                await self.store.pin_dataset(job.run_id, summary)
+            elif summary != snapshot.dataset:
                 raise TrainingError("dataset_changed", "The job's dataset bytes do not match its pinned version.")
             if device is None:
                 raise TrainingError("training_device", "The configured training backend is unavailable.")
@@ -141,6 +167,8 @@ class TrainingWorker:
                 await trace.record("register", "skipped")
         except TrainingError as error:
             await self.fail(trace, Problem(code=error.code, message=str(error)))
+        except DatasetError as error:
+            await self.fail(trace, Problem(code="invalid_training_dataset", message=str(error)))
         except psycopg.Error:
             raise
         except (ImportError, OSError, RuntimeError, ValueError, TimeoutError):
@@ -148,6 +176,11 @@ class TrainingWorker:
         else:
             await self.store.finish(trace.span("request", "succeeded"), report, artifact, registration)
             print(f"Training {job.run_id}: succeeded.", flush=True)
+        finally:
+            if uploaded is not None:
+                uploaded.close()
+            if workspace is not None:
+                await asyncio.to_thread(workspace.cleanup)
 
     async def fail(self, trace: JobTrace, problem: Problem) -> None:
         if trace.active != "request":

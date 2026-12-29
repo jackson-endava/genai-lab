@@ -1,10 +1,13 @@
 import asyncio
+from hashlib import sha256
 from pathlib import Path
+from shutil import disk_usage
 from tempfile import TemporaryDirectory
 from typing import Annotated
 from uuid import UUID
 
 import psycopg
+from anyio import open_file
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import ValidationError
@@ -15,7 +18,8 @@ from apps.api.http import event_frame, event_stream, local_origin, problem
 from packages.observability.contracts import Problem
 from packages.training.contracts import (TRAINING_MODELS, Artifact, ArtifactExport, ConfirmArtifactAction, EnableTraining, HubCheckInput, HubCompatibility,
                                          Job, JobDetail, JobInput, ModelCard, OllamaTrainingBase, RenameArtifact, TrainingError, TrainingStatus, hub_controls, hub_max_mib)
-from packages.training.datasets import FIXTURES, MAX_UPLOAD_BYTES, Kind, Modality, image_example, read_dataset
+from packages.training.datasets import (FIXTURES, MAX_DATASET_BYTES, TEXT_EXAMPLE, DatasetError, DatasetImport, DatasetSplit, DatasetUpload, Kind, Modality,
+                                        dataset_directory, dataset_file, image_example, read_dataset, read_text_example)
 from packages.training.runtime import TrainingRuntime
 from packages.training.store import TrainingStore
 
@@ -46,21 +50,31 @@ router = APIRouter(prefix="/api", tags=["training"], dependencies=[Depends(local
 async def status(runtime: Runtime):
     backend, starting, managed = runtime.state(await runtime.store.backend())
     try:
-        datasets = [read_dataset(kind)[1] for kind in FIXTURES]
+        example, _, _ = read_text_example(DatasetSplit())
     except (OSError, ValueError):
         return TrainingStatus(ready=False, problem=Problem(code="invalid_training_dataset", message="A bundled training dataset or split is invalid."))
     try:
         max_mib = hub_max_mib(runtime.settings)
     except TrainingError:
         max_mib = 0
-    return TrainingStatus(**backend.model_dump(), datasets=datasets, models=TRAINING_MODELS, starting=starting, managed=managed,
-                          huggingface_downloads=bool(max_mib), huggingface_max_mib=max_mib or 256,
+    return TrainingStatus(**backend.model_dump(), datasets=[example], models=TRAINING_MODELS, starting=starting, managed=managed,
+                          busy=await runtime.store.pending(),
+                          huggingface_downloads=bool(max_mib), huggingface_max_mib=max_mib,
                           huggingface_controls={kind: hub_controls(kind) for kind in ("classifier", "adapter")})
 
 
 @router.post("/training/hub/check", response_model=HubCompatibility)
 async def check_hub(body: HubCheckInput, runtime: Runtime):
     return await runtime.check_hub(body)
+
+
+@router.get("/training/datasets/example", response_class=Response)
+def text_example(download: bool = False):
+    _, _, raw = read_text_example(DatasetSplit())
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if download:
+        headers["Content-Disposition"] = f'attachment; filename="{TEXT_EXAMPLE}"'
+    return Response(raw, media_type="application/json", headers=headers)
 
 
 @router.get("/training/datasets/{kind}/example", response_class=Response)
@@ -108,22 +122,51 @@ async def enqueue(body: JobInput, runtime: Runtime, idempotency_key: ActionKey):
 @router.post("/training/jobs/upload", response_model=Job, status_code=202, openapi_extra={"requestBody": {
     "required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
 }})
-async def upload(request: Request, runtime: Runtime, idempotency_key: ActionKey, settings: Annotated[str, Query(max_length=1024)]):
+async def upload(request: Request, runtime: Runtime, idempotency_key: ActionKey, settings: Annotated[str, Query(max_length=1024)],
+                 filename: Annotated[str, Query(max_length=255)] = "", mapping: Annotated[str | None, Query(max_length=2500)] = None):
     try:
         recipe = JobInput.model_validate_json(settings)
     except ValidationError:
         raise TrainingError("invalid_training_request", "Use valid training settings for the selected base model.", 422) from None
-    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/octet-stream":
-        raise TrainingError("training_upload_type", "Send the JSON or ZIP dataset as binary bytes.", 415)
-    data = bytearray()
     try:
-        async for part in request.stream():
-            if len(data) + len(part) > MAX_UPLOAD_BYTES:
-                raise TrainingError("training_dataset_size", "The dataset upload limit is 10 MiB.", 413)
-            data.extend(part)
+        options = DatasetImport.model_validate_json(mapping) if mapping is not None else DatasetImport()
+        options = options.for_file(filename)
+    except ValidationError:
+        raise TrainingError("invalid_dataset_mapping", "Use valid dataset import settings.", 422) from None
+    if options.format == "image-zip":
+        raise TrainingError("invalid_training_dataset", "Model Lab trains text only. Choose JSON, JSON Lines, CSV, TSV, or Parquet.", 422)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/octet-stream":
+        raise TrainingError("training_upload_type", "Send the dataset file as binary bytes.", 415)
+    size_message = f"The dataset upload limit is {MAX_DATASET_BYTES // 1024**3} GiB."
+    content_length = request.headers.get("content-length", "")
+    declared_size = int(content_length) if content_length.isascii() and content_length.isdecimal() and len(content_length) < 20 else None
+    if declared_size is not None and declared_size > MAX_DATASET_BYTES:
+        raise TrainingError("training_dataset_size", size_message, 413)
+    digest = sha256()
+    size = 0
+    try:
+        directory = dataset_directory(runtime.root)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if declared_size is not None and disk_usage(directory).free < declared_size:
+            raise TrainingError("training_dataset_storage", "There is not enough free disk space in the training directory.", 507)
+        with TemporaryDirectory(prefix=".upload-", dir=directory) as temporary:
+            staged = Path(temporary) / "dataset"
+            async with await open_file(staged, "wb") as output:
+                async for part in request.stream():
+                    size += len(part)
+                    if size > MAX_DATASET_BYTES:
+                        raise TrainingError("training_dataset_size", size_message, 413)
+                    digest.update(part)
+                    await output.write(part)
+            if not size:
+                raise TrainingError("invalid_training_dataset", "Choose a nonempty dataset file.", 422)
+            checksum = digest.hexdigest()
+            return await runtime.queue(idempotency_key, body=recipe,
+                                       upload=DatasetUpload(staged, dataset_file(runtime.root, checksum), checksum, size, options))
     except ClientDisconnect:
         raise TrainingError("training_upload_interrupted", "The dataset upload was interrupted. Try again.", 400) from None
-    return await runtime.queue(idempotency_key, body=recipe, dataset_bytes=bytes(data))
+    except (OSError, DatasetError):
+        raise TrainingError("training_dataset_storage", "The dataset could not be saved in the local training directory. Check permissions and free space.", 507) from None
 
 
 @router.get("/training/jobs/{run_id}", response_model=JobDetail)

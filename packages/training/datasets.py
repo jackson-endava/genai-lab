@@ -1,7 +1,10 @@
 import hashlib
 import stat
+from dataclasses import dataclass
 from io import BytesIO
+from json import loads
 from pathlib import Path, PurePosixPath
+from re import fullmatch
 from typing import Literal
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 from zlib import error as CompressionError
@@ -14,13 +17,86 @@ from packages.core.settings import ROOT
 
 Kind = Literal["classifier", "adapter"]
 Modality = Literal["text", "image"]
+DatasetFormat = Literal["auto", "json", "jsonl", "csv", "tsv", "parquet", "image-zip"]
 FIXTURES = {"classifier": "aws-topics-v1.json", "adapter": "aws-format-v1.json"}
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+TEXT_EXAMPLE = "pii-detection-v1.json"
+MAX_LEGACY_BYTES = 10 * 1024 * 1024
+MAX_DATASET_BYTES = 10 * 1024**3
 MAX_IMAGE_BYTES = 512 * 1024
 
 
 class DatasetError(ValueError):
     pass
+
+
+class DatasetSplit(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal[1] = 1
+    mode: Literal["percentages", "provided"] = "percentages"
+    train: int = Field(default=80, ge=1, le=98)
+    validation: int = Field(default=10, ge=1, le=98)
+    test: int = Field(default=10, ge=1, le=98)
+
+    @model_validator(mode="after")
+    def check_percentages(self):
+        if self.mode == "percentages" and self.train + self.validation + self.test != 100:
+            raise ValueError("Training, validation, and test percentages must add up to 100.")
+        return self
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+
+class DatasetImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    format: DatasetFormat = "auto"
+    train_rows: str | None = Field(default=None, max_length=256)
+    validation_rows: str | None = Field(default=None, max_length=256)
+    pretrain_rows: str | None = Field(default=None, max_length=256)
+    input_field: str | None = Field(default=None, max_length=256)
+    target_field: str | None = Field(default=None, max_length=256)
+    split_field: str | None = Field(default=None, max_length=256)
+    license: str | None = Field(default=None, max_length=80)
+    test_rows: str | None = Field(default=None, max_length=256)
+
+    def for_file(self, filename: str) -> "DatasetImport":
+        formats = {".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".csv": "csv",
+                   ".tsv": "tsv", ".parquet": "parquet", ".zip": "image-zip"}
+        selected = formats.get(PurePosixPath(filename).suffix.lower())
+        return self.model_copy(update={"format": selected}) if self.format == "auto" and selected else self
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.model_dump_json(exclude={"test_rows"} if self.test_rows is None else None).encode()).hexdigest()
+
+
+def dataset_directory(root: Path) -> Path:
+    directory = root / ".datasets"
+    if directory.is_symlink():
+        raise DatasetError("The training dataset directory must not be a symbolic link.")
+    return directory
+
+
+def dataset_file(root: Path, digest: str) -> Path:
+    if not fullmatch(r"[a-f0-9]{64}", digest):
+        raise DatasetError("The pinned dataset digest is invalid.")
+    path = dataset_directory(root) / digest
+    if path.is_symlink():
+        raise DatasetError("The pinned dataset file must not be a symbolic link.")
+    return path
+
+
+@dataclass(frozen=True)
+class DatasetUpload:
+    source: Path
+    destination: Path
+    digest: str
+    size: int
+    mapping: DatasetImport
 
 
 class Example(BaseModel):
@@ -85,6 +161,10 @@ class DatasetSummary(BaseModel):
     base_examples: int
     train_examples: int
     validation_examples: int
+    test_examples: int = 0
+    upload_bytes: int | None = None
+    mapping_digest: str | None = None
+    split_digest: str | None = None
 
 
 def decode_image(raw: bytes) -> Image.Image:
@@ -109,21 +189,26 @@ def read_manifest(raw: bytes) -> Dataset:
         raise DatasetError("Check the dataset JSON fields, example counts, and manifest version.") from None
 
 
+def image_entries(archive: ZipFile, max_files: int, max_bytes: int) -> dict[str, ZipInfo]:
+    entries = archive.infolist()
+    if len(entries) > max_files or sum(entry.file_size for entry in entries) > max_bytes:
+        raise DatasetError("The image archive exceeds the file count or expanded size limit.")
+    files = {}
+    for entry in entries:
+        name = entry.filename.rstrip("/")
+        path = PurePosixPath(name)
+        if (not name or path.is_absolute() or str(path) != name or ".." in path.parts or "\\" in name or ":" in name
+                or stat.S_ISLNK(entry.external_attr >> 16) or entry.flag_bits & 1
+                or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED} or name in files):
+            raise DatasetError("Use an unencrypted ZIP with unique relative paths and no links.")
+        files[name] = entry
+    return files
+
+
 def read_image_archive(raw: bytes) -> Dataset:
     try:
         with ZipFile(BytesIO(raw)) as archive:
-            entries = archive.infolist()
-            if len(entries) > 1024 or sum(entry.file_size for entry in entries) > 20 * 1024 * 1024:
-                raise DatasetError("The image archive exceeds the file count or expanded size limit.")
-            files = {}
-            for entry in entries:
-                name = entry.filename.rstrip("/")
-                path = PurePosixPath(name)
-                if (not name or path.is_absolute() or str(path) != name or ".." in path.parts or "\\" in name or ":" in name
-                        or stat.S_ISLNK(entry.external_attr >> 16) or entry.flag_bits & 1
-                        or entry.compress_type not in {ZIP_STORED, ZIP_DEFLATED} or name in files):
-                    raise DatasetError("Use an unencrypted ZIP with unique relative paths and no links.")
-                files[name] = entry
+            files = image_entries(archive, 1024, 20 * 1024**2)
             manifest = files.get("dataset.json")
             if manifest is None or manifest.is_dir() or manifest.file_size > MAX_IMAGE_BYTES:
                 raise DatasetError("Place a dataset.json manifest at the root of the image ZIP.")
@@ -152,8 +237,8 @@ def read_image_archive(raw: bytes) -> Dataset:
 
 
 def parse_dataset(raw: bytes, kind: Kind, modality: Modality | None = None) -> tuple[Dataset, DatasetSummary]:
-    if not raw or len(raw) > MAX_UPLOAD_BYTES:
-        raise DatasetError("Choose a nonempty dataset of at most 10 MiB.")
+    if not raw or len(raw) > MAX_LEGACY_BYTES:
+        raise DatasetError("The bundled or legacy dataset has an invalid size.")
     archive = raw.startswith(b"PK\x03\x04")
     dataset = read_image_archive(raw) if archive else read_manifest(raw)
     if (dataset.modality == "image") != archive or (modality is not None and dataset.modality != modality):
@@ -170,6 +255,19 @@ def read_dataset(kind: Kind, root: Path = ROOT / "training/datasets") -> tuple[D
     raw = (root / FIXTURES[kind]).read_bytes()
     dataset, summary = parse_dataset(raw, kind)
     return dataset, summary, raw
+
+
+def read_text_example(plan: DatasetSplit, root: Path = ROOT / "training/datasets") -> tuple[DatasetSummary, DatasetImport, bytes]:
+    raw = (root / TEXT_EXAMPLE).read_bytes()
+    manifest = loads(raw)
+    if not isinstance(manifest, dict):
+        raise DatasetError("The bundled text example is invalid.")
+    options = DatasetImport(format="json")
+    summary = DatasetSummary(name=manifest.get("name"), version=manifest.get("version"), kind="adapter",
+                             license=manifest.get("license"), provenance=manifest.get("provenance"),
+                             digest=hashlib.sha256(raw).hexdigest(), upload_bytes=len(raw), mapping_digest=options.digest,
+                             split_digest=plan.digest, base_examples=0, train_examples=0, validation_examples=0)
+    return summary, options, raw
 
 
 def image_example(kind: Kind) -> bytes:

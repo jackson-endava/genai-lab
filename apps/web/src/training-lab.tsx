@@ -4,15 +4,23 @@ import type { FormEvent } from 'react';
 import { messageOf } from './api';
 import { clock, duration, TraceStages, TraceState } from './trace';
 import type { TraceView } from './trace';
-import { artifactDownload, artifactName, artifactStatus, changeTrainingArtifact, checkHubModel, enableTraining, ollamaTrainingBases, renameTrainingArtifact, stopTraining, submitTraining, trainingArtifacts, trainingDetail, trainingEvents, trainingJobs, trainingModelCard, trainingNames, trainingStatus } from './training-api';
-import type { Artifact, Comparison, Dataset, HubCompatibility, JobInput, Loss, ModelCard, OllamaTrainingBase, Setting, TrainingDetail, TrainingJob, TrainingKind, TrainingStage, TrainingStatus } from './training-api';
+import { artifactDownload, artifactName, artifactStatus, changeTrainingArtifact, checkHubModel, enableTraining, renameTrainingArtifact, stopTraining, submitTraining, trainingArtifacts, trainingDetail, trainingEvents, trainingJobs, trainingModelCard, trainingStatus } from './training-api';
+import type { Artifact, Comparison, Dataset, DatasetFormat, DatasetImport, DatasetSplit, HubCompatibility, JobInput, Loss, ModelCard, Setting, TrainingDetail, TrainingJob, TrainingStage, TrainingStatus } from './training-api';
 
 const stages: Record<TrainingStage, string> = {
   request: 'Request', validate: 'Validate', base: 'Base model', train: 'Fine-tune', compare: 'Compare', register: 'Register',
 };
 const series: Record<Loss['series'], string> = { pretrain: 'Base training', baseline: 'Frozen-encoder baseline', candidate: 'Fine-tuning' };
 const colors: Record<Loss['series'], string> = { pretrain: '#357e6c', baseline: '#5a6ca8', candidate: '#a35b2c' };
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+const datasetFormats: Record<DatasetFormat, string> = { auto: 'Auto-detect', json: 'JSON', jsonl: 'JSON Lines', csv: 'CSV', tsv: 'TSV', parquet: 'Parquet' };
+const defaultPercentages = { train: '80', validation: '10', test: '10' };
+const splitLabels = { train: 'Training', validation: 'Validation', test: 'Test' };
+const splitNames = Object.keys(splitLabels) as (keyof typeof splitLabels)[];
+
+function fileSize(bytes: number) {
+  const [divisor, unit] = bytes >= 1024 ** 3 ? [1024 ** 3, 'GiB'] as const : bytes >= 1024 ** 2 ? [1024 ** 2, 'MiB'] as const : [1024, 'KiB'] as const;
+  return `${(bytes / divisor).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit}`;
+}
 
 function TrainingIssue({ text }: { text: string }) {
   return <p className="alert evaluation-issue" role="alert"><CircleAlert size={16} aria-hidden="true" />{text}</p>;
@@ -21,8 +29,34 @@ function TrainingIssue({ text }: { text: string }) {
 function DatasetFields({ dataset }: { dataset: Dataset }) {
   return <><dt>Dataset</dt><dd>{dataset.name} v{dataset.version}</dd><dt>License</dt><dd>{dataset.license}</dd>
     <dt>Modality</dt><dd>{dataset.modality === 'image' ? 'Images' : 'Text'}</dd>
-    <dt>Split</dt><dd>{dataset.base_examples ? `${dataset.base_examples} base / ` : ''}{dataset.train_examples} train / {dataset.validation_examples} validation</dd>
+    {dataset.upload_bytes && <><dt>Dataset size</dt><dd>{fileSize(dataset.upload_bytes)}</dd></>}
+    <dt>Split</dt><dd>{dataset.train_examples ? [dataset.base_examples ? `${dataset.base_examples} base` : '',
+      `${dataset.train_examples} train`, `${dataset.validation_examples} validation`, dataset.test_examples ? `${dataset.test_examples} test` : ''].filter(Boolean).join(' / ') : 'Not validated'}</dd>
     <dt>SHA-256</dt><dd>{dataset.digest}</dd></>;
+}
+
+function DatasetMappingFields({ mapping, provided, disabled, onChange }: { mapping: DatasetImport; provided: boolean; disabled: boolean;
+  onChange: (value: DatasetImport) => void }) {
+  const fields: [Exclude<keyof DatasetImport, 'format'>, string, string][] = [
+    ['input_field', 'Input field', '/messages/0/content'], ['target_field', 'Target field', 'target'], ['license', 'Dataset license', 'Optional'],
+  ];
+  if (provided) fields.push(['split_field', 'Split field', 'split']);
+  if (['auto', 'json'].includes(mapping.format)) fields.push(
+    ['train_rows', 'Training records path', '/data/train'], ['validation_rows', 'Validation records path', '/data/validation'],
+    ['test_rows', 'Test records path', '/data/test'],
+  );
+  return <details className="evaluation-disclosure">
+    <summary>Dataset format and fields</summary>
+    <div className="prompt-pair">
+      <label>File format<select value={mapping.format} disabled={disabled} onChange={event => {
+        onChange({ ...mapping, format: event.target.value as DatasetFormat, train_rows: undefined, validation_rows: undefined, test_rows: undefined });
+      }}>{Object.entries(datasetFormats).map(([format, label]) => <option key={format} value={format}>{label}</option>)}</select></label>
+      {fields.map(([name, label, placeholder]) => <label key={name}>{label}
+        <input value={mapping[name] ?? ''} maxLength={name === 'license' ? 80 : 256} placeholder={placeholder} disabled={disabled}
+          spellCheck={false} onChange={event => onChange({ ...mapping, [name]: event.target.value || undefined })} />
+      </label>)}
+    </div>
+  </details>;
 }
 
 function RecipeFields({ recipe, modality }: { recipe: Artifact['recipe']; modality: Dataset['modality'] }) {
@@ -117,7 +151,8 @@ function ArtifactCard({ artifactId, onChanged, onClose }: { artifactId: string; 
         <dt>Training device</dt><dd>{card.device?.toUpperCase() ?? 'Not recorded'}</dd>
         <dt>Chat compatibility</dt><dd>{artifact.chat_compatible ? 'Single-turn text' : 'Classification only'}</dd>
         {Object.keys(card.libraries).length > 0 && <><dt>Libraries</dt><dd>{Object.entries(card.libraries).map(([name, version]) => `${name} ${version}`).join(', ')}</dd></>}
-        {card.comparison && <><dt>Held-out matches</dt><dd>{card.comparison.baseline.correct}/{card.comparison.baseline.total} baseline / {card.comparison.candidate.correct}/{card.comparison.candidate.total} fine-tuned</dd></>}
+        {card.comparison && <><dt>{card.comparison.test ? 'Validation matches' : 'Held-out matches'}</dt><dd>{card.comparison.baseline.correct}/{card.comparison.baseline.total} baseline / {card.comparison.candidate.correct}/{card.comparison.candidate.total} trained</dd></>}
+        {card.comparison?.test && <><dt>Test matches</dt><dd>{card.comparison.test.baseline.correct}/{card.comparison.test.baseline.total} baseline / {card.comparison.test.candidate.correct}/{card.comparison.test.candidate.total} trained</dd></>}
         <dt>Trainable parameters</dt><dd>{artifact.trainable_parameters.toLocaleString()} / {artifact.total_parameters.toLocaleString()}</dd>
         <dt>Artifact ID</dt><dd>{artifact.artifact_id}</dd><dt>Artifact SHA-256</dt><dd>{artifact.digest}</dd>
         <dt>Base SHA-256</dt><dd>{artifact.base_digest}</dd>
@@ -187,6 +222,8 @@ function JobTrace({ detail }: { detail: TrainingDetail }) {
       {losses.length > 0 && <LossCurve points={losses} />}
       <details className="evaluation-disclosure"><summary>Pinned configuration</summary>
         <dl className="trace-fields"><DatasetFields dataset={config.dataset} />
+          {config.dataset_split && <><dt>Split plan</dt><dd>{config.dataset_split.mode === 'provided' ? 'From dataset' :
+            `${config.dataset_split.train}% train / ${config.dataset_split.validation}% validation / ${config.dataset_split.test}% test`}</dd></>}
           <RecipeFields recipe={recipe} modality={config.dataset.modality} />
           <dt>Backend</dt><dd>{config.device ?? 'Waiting for worker'}</dd>
           {Object.entries(config.libraries).map(([name, version]) => <div className="document-metadata-pair" key={name}><dt>{name}</dt><dd>{version}</dd></div>)}
@@ -198,22 +235,32 @@ function JobTrace({ detail }: { detail: TrainingDetail }) {
 }
 
 function HeldOut({ report, artifact, run }: { report: Comparison; artifact: Artifact | null; run: TrainingJob }) {
+  const [picked, setPicked] = useState<'validation' | 'test'>('validation');
+  const testing = picked === 'test' && report.test;
+  const scores = testing || report;
+  const cases = testing ? report.test_cases : report.cases;
   return <section className="surface training-section" aria-label="Held-out comparison">
     <div className="panel-heading evaluation-row"><h2><ClipboardList size={17} /> Held-out comparison</h2>
       <div className="evaluation-actions"><a className="button compact" href={`/operations?run=${encodeURIComponent(run.run_id)}`}>Operations</a>
         <a className="button compact" href={`/api/training/jobs/${encodeURIComponent(run.run_id)}`} download={`training-${run.run_id}.json`}>JSON</a></div></div>
     <div className="evaluation-body">
+      {report.test && <div className="evaluation-actions" role="group" aria-label="Held-out split">
+        {(['validation', 'test'] as const).map(split => <button key={split} type="button"
+          className={`button compact${picked === split ? ' prompt-primary' : ''}`} aria-pressed={picked === split}
+          onClick={() => setPicked(split)}>{splitLabels[split]}</button>)}
+      </div>}
       <p className="quiet">{report.metric === 'format_exact_match' ? 'Exact text match' : 'Classification accuracy'}</p>
       <dl className="evaluation-metrics">
-        <div><dt>Baseline matches</dt><dd>{report.baseline.correct} / {report.baseline.total}</dd></div>
-        <div><dt>Candidate matches</dt><dd>{report.candidate.correct} / {report.candidate.total}</dd></div>
-        <div><dt>Baseline loss</dt><dd>{report.baseline.loss.toFixed(4)}</dd></div>
-        <div><dt>Candidate loss</dt><dd>{report.candidate.loss.toFixed(4)}</dd></div>
+        <div><dt>Baseline matches</dt><dd>{scores.baseline.correct} / {scores.baseline.total}</dd></div>
+        <div><dt>Trained matches</dt><dd>{scores.candidate.correct} / {scores.candidate.total}</dd></div>
+        <div><dt>Baseline loss</dt><dd>{scores.baseline.loss.toFixed(4)}</dd></div>
+        <div><dt>Trained loss</dt><dd>{scores.candidate.loss.toFixed(4)}</dd></div>
       </dl>
-      <div className="trace-table"><table><thead><tr><th scope="col">{run.config_snapshot.dataset.modality === 'image' ? 'Image file' : 'Prompt'}</th><th scope="col">Expected</th><th scope="col">Baseline</th><th scope="col">Candidate</th></tr></thead>
-        <tbody>{report.cases.map(item => <tr key={item.prompt}><th scope="row">{item.prompt}</th><td>{item.expected}</td><td>{item.baseline || '-'}</td><td>{item.candidate || '-'}</td></tr>)}</tbody>
+      {cases.length < scores.candidate.total && <p className="quiet">Showing {cases.length} of {scores.candidate.total.toLocaleString()} held-out cases.</p>}
+      <div className="trace-table"><table><thead><tr><th scope="col">{run.config_snapshot.dataset.modality === 'image' ? 'Image file' : 'Prompt'}</th><th scope="col">Expected</th><th scope="col">Baseline</th><th scope="col">Trained</th></tr></thead>
+        <tbody>{cases.map((item, index) => <tr key={index}><th scope="row">{item.prompt}</th><td>{item.expected}</td><td>{item.baseline || '-'}</td><td>{item.candidate || '-'}</td></tr>)}</tbody>
       </table></div>
-      {artifact && <details className="evaluation-disclosure"><summary>{trainingNames[artifact.kind]} v{artifact.version} / artifact lineage</summary>
+      {artifact && <details className="evaluation-disclosure"><summary>{artifactName(artifact)} / artifact lineage</summary>
         <dl className="trace-fields"><dt>Artifact ID</dt><dd>{artifact.artifact_id}</dd><dt>Artifact SHA-256</dt><dd>{artifact.digest}</dd>
           <dt>Base SHA-256</dt><dd>{artifact.base_digest}</dd><dt>Trainable parameters</dt><dd>{artifact.trainable_parameters.toLocaleString()} / {artifact.total_parameters.toLocaleString()}</dd>
         </dl></details>}
@@ -223,7 +270,6 @@ function HeldOut({ report, artifact, run }: { report: Comparison; artifact: Arti
 }
 
 export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => void }) {
-  const [kind, setKind] = useState<TrainingKind>('classifier');
   const [baseId, setBaseId] = useState('');
   const [baseSource, setBaseSource] = useState<'bundled' | 'huggingface'>('bundled');
   const [hubModel, setHubModel] = useState('');
@@ -232,11 +278,13 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   const [checkingHub, setCheckingHub] = useState(false);
   const [inputs, setInputs] = useState<Partial<Record<Setting, string>>>({});
   const [source, setSource] = useState<'example' | 'upload'>('example');
+  const [splitMode, setSplitMode] = useState<DatasetSplit['mode']>('percentages');
+  const [percentages, setPercentages] = useState(defaultPercentages);
   const [upload, setUpload] = useState<File>();
+  const [mapping, setMapping] = useState<DatasetImport>({ format: 'auto' });
+  const [uploading, setUploading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [backend, setBackend] = useState<TrainingStatus | null>(null);
-  const [ollamaBases, setOllamaBases] = useState<OllamaTrainingBase[]>();
-  const [ollamaError, setOllamaError] = useState('');
   const [jobs, setJobs] = useState<TrainingJob[]>([]);
   const [artifacts, setArtifacts] = useState<Artifact[]>([]);
   const [artifactId, setArtifactId] = useState(() => new URLSearchParams(window.location.search).get('artifact') ?? '');
@@ -251,25 +299,30 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   const [busy, setBusy] = useState(false);
   const attempt = useRef<{ input: string; key: string; dataset?: File } | null>(null);
   const hubRequest = useRef<AbortController | null>(null);
-  const models = backend?.models?.filter(model => model.kind === kind) ?? [];
+  const uploadRequest = useRef<AbortController | null>(null);
+  const models = backend?.models.filter(model => model.modality === 'text' && model.kind === 'adapter') ?? [];
   const model = models.find(choice => choice.model_id === baseId) ?? models[0];
   const fromHub = baseSource === 'huggingface';
-  const modality = fromHub ? 'text' : model?.modality;
-  const controls = fromHub ? backend?.huggingface_controls?.[kind] : model?.controls;
-  const useUpload = modality === 'image' || source === 'upload';
+  const useUpload = source === 'upload';
+  const datasetLimit = backend?.dataset_max_bytes;
   const hubId = hubModel.trim();
-  const tokenControl = controls?.find(control => control.name === 'max_tokens');
-  const hubTokens = Number(inputs.max_tokens ?? tokenControl?.default);
-  const checkedHub = hubCheck?.huggingface_model === hubId && hubCheck.kind === kind && hubCheck.max_tokens === hubTokens ? hubCheck : undefined;
+  const checkedHub = hubCheck?.huggingface_model === hubId ? hubCheck : undefined;
+  const controls = (fromHub ? checkedHub?.controls : model?.controls)?.filter(control => control.name !== 'lora_rank');
   const canChooseBase = fromHub ? Boolean(backend?.huggingface_downloads && checkedHub) : Boolean(model);
-  const canCheckHub = Boolean(fromHub && hubId && tokenControl && Number.isInteger(hubTokens)
-    && hubTokens >= tokenControl.minimum && hubTokens <= tokenControl.maximum && backend?.huggingface_downloads
+  const canCheckHub = Boolean(fromHub && hubId && backend?.huggingface_downloads
     && backend.problem?.code !== 'training_environment' && !statusError && !busy && !checkingHub);
-  const loaded = backend?.models?.find(choice => choice.model_id === backend.loaded_base_model);
-  const dataset = backend?.datasets.find(item => item.kind === kind);
+  const dataset = backend?.datasets[0];
   const active = detail?.run.run_id === runId ? detail : null;
+  const queued = backend?.busy ?? jobs.some(job => job.status === 'queued' || job.status === 'running');
+  const provided = useUpload && splitMode === 'provided';
+  const weights = splitNames.map(name => Number(percentages[name]));
+  const total = weights.reduce((sum, item) => sum + item, 0);
+  const validSplit = provided || (total === 100 && weights.every(value => Number.isInteger(value) && value >= 1 && value <= 98));
 
-  useEffect(() => () => hubRequest.current?.abort(), []);
+  useEffect(() => () => {
+    hubRequest.current?.abort();
+    uploadRequest.current?.abort();
+  }, []);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -286,14 +339,6 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
     }
     void readStatus();
     return () => { abort.abort(); window.clearTimeout(timer); };
-  }, [refresh]);
-
-  useEffect(() => {
-    const abort = new AbortController();
-    ollamaTrainingBases(abort.signal).then(result => {
-      if (!abort.signal.aborted) { setOllamaBases(result); setOllamaError(''); }
-    }).catch(issue => { if (!abort.signal.aborted) setOllamaError(messageOf(issue)); });
-    return () => abort.abort();
   }, [refresh]);
 
   useEffect(() => {
@@ -326,18 +371,18 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
     return () => abort.abort();
   }, [runId, refresh]);
 
-  function resetHubCheck() { setHubCheck(undefined); setHubError(''); }
+  function resetHubCheck() { setHubCheck(undefined); setHubError(''); setInputs({}); }
 
   async function checkModel() {
     if (!canCheckHub || hubRequest.current) return;
     const abort = new AbortController();
     hubRequest.current = abort;
-    resetHubCheck(); setCheckingHub(true);
+    setHubError(''); setCheckingHub(true);
     try {
-      const result = await checkHubModel({ kind, huggingface_model: hubId, max_tokens: hubTokens }, abort.signal);
-      if (!abort.signal.aborted) setHubCheck(result);
+      const result = await checkHubModel({ huggingface_model: hubId }, abort.signal);
+      if (!abort.signal.aborted) { setHubCheck(result); setInputs({}); }
     } catch (issue) {
-      if (!abort.signal.aborted) setHubError(messageOf(issue));
+      if (!abort.signal.aborted) { resetHubCheck(); setUpload(undefined); setHubError(messageOf(issue)); }
     } finally {
       hubRequest.current = null;
       if (!abort.signal.aborted) setCheckingHub(false);
@@ -345,10 +390,10 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   }
 
   async function setWorker(enable: boolean) {
-    if (busy || (enable && !model)) return;
+    if (busy || (enable && !backend)) return;
     setBusy(true); setActionError('');
     try {
-      const state = enable && model ? await enableTraining({ kind, base_model_id: model.model_id }) : await stopTraining();
+      const state = enable ? await enableTraining({ base_model_id: fromHub ? undefined : model?.model_id }) : await stopTraining();
       setBackend(state);
       setRefresh(value => value + 1);
     } catch (issue) { setActionError(messageOf(issue)); }
@@ -356,33 +401,39 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   }
 
   async function submit(path: string, body?: JobInput, file?: File) {
-    if (busy || !backend || statusError || backend.problem?.code === 'training_environment') return;
-    const input = JSON.stringify([path, body]);
+    if (busy || queued || !backend || statusError || backend.problem?.code === 'training_environment') return;
+    const options = file ? { ...mapping, split_field: provided ? mapping.split_field : undefined } : undefined;
+    const input = JSON.stringify([path, body, options]);
     if (attempt.current?.input !== input || attempt.current?.dataset !== file) attempt.current = { input, key: crypto.randomUUID(), dataset: file };
+    const controller = file ? new AbortController() : null;
+    uploadRequest.current = controller;
+    setUploading(Boolean(controller));
     setBusy(true); setActionError('');
     try {
-      const result = await submitTraining(path, attempt.current.key, body, file);
+      const result = await submitTraining(path, attempt.current.key, body, file, options, controller?.signal);
       attempt.current = null;
+      if (result.status === 'queued' || result.status === 'running') setBackend(current => current && { ...current, busy: true });
       setRunId(result.run_id);
       setHistory(value => value + 1);
       setRefresh(value => value + 1);
-    } catch (error) { setActionError(messageOf(error)); }
-    finally { setBusy(false); }
+    } catch (error) { if (!controller?.signal.aborted) setActionError(messageOf(error)); }
+    finally { uploadRequest.current = null; setBusy(false); setUploading(false); }
   }
 
   function queue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const dataName = useUpload ? upload?.name : dataset && `${dataset.name} v${dataset.version}`;
-    if (!canChooseBase || !controls || !dataName) return;
-    const confirmation = fromHub ? `Download ${hubId} at commit ${checkedHub?.huggingface_revision.slice(0, 12)} and train on ${dataName}?` : `Train ${model?.name} on ${dataName}?`;
+    if (checkingHub || queued || !canChooseBase || !controls || !dataName || !validSplit) return;
+    const confirmation = fromHub ? `Download ${hubId} (${fileSize(checkedHub!.download_bytes)}) and train on ${dataName}?` : `Train ${model?.name} on ${dataName}?`;
     if (!window.confirm(confirmation)) return;
     const values = Object.fromEntries(controls.map(control => [control.name, Number(inputs[control.name] ?? control.default)]));
     const base = fromHub ? { huggingface_model: hubId, huggingface_revision: checkedHub?.huggingface_revision } : { base_model_id: model?.model_id };
-    void submit('/jobs', { kind, ...base, ...values }, useUpload ? upload : undefined);
+    const split: DatasetSplit = provided ? { mode: 'provided' } :
+      { mode: 'percentages', train: Number(percentages.train), validation: Number(percentages.validation), test: Number(percentages.test) };
+    void submit('/jobs', { ...base, ...values, split }, useUpload ? upload : undefined);
   }
 
-  const disabled = busy || !backend || Boolean(statusError) || backend.problem?.code === 'training_environment';
-  const queued = jobs.some(job => job.status === 'queued' || job.status === 'running');
+  const disabled = busy || queued || !backend || Boolean(statusError) || backend.problem?.code === 'training_environment';
   const workerIssue = !backend?.starting && backend?.problem?.code !== 'training_worker_offline' ? backend?.problem?.message : undefined;
   const missingCatalog = backend && !model && !workerIssue;
   return <>
@@ -394,12 +445,12 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
     {(actionError || statusError || catalogError || traceError) && <TrainingIssue text={actionError || statusError || catalogError || traceError} />}
     <div className="workspace training-workspace">
       <div className="evaluation-detail">
-        <section className="surface" aria-label="Queue fine-tuning">
-          <div className="panel-heading evaluation-row"><h2><FlaskConical size={17} /> Fine-tuning</h2>
+        <section className="surface" aria-label="Train a text model">
+          <div className="panel-heading evaluation-row"><h2><FlaskConical size={17} /> Train a text model</h2>
             <div className="evaluation-actions">
               <span className="quiet" role="status">{statusError || workerIssue || missingCatalog ? 'Worker unavailable' : backend?.ready ? `Worker ready / ${backend.device?.toUpperCase()}` : backend?.starting ? 'Loading base model...' : backend ? 'Worker stopped' : 'Checking backend...'}</span>
-              {!backend?.ready && !fromHub && <button className="button compact" type="button"
-                disabled={busy || !model || backend?.starting || Boolean(statusError) || backend?.problem?.code === 'training_environment'}
+              {!backend?.ready && <button className="button compact" type="button"
+                disabled={busy || !backend || backend.starting || Boolean(statusError) || backend.problem?.code === 'training_environment'}
                 onClick={() => void setWorker(true)}><Power size={16} /> {backend?.starting ? 'Starting worker...' : 'Enable Model Lab'}</button>}
               {backend?.managed && backend.ready && <button className="button compact" type="button" disabled={busy || queued || Boolean(statusError)}
                 title={queued ? 'Wait for pending jobs to finish' : 'Stop the Model Lab worker'} onClick={() => void setWorker(false)}><Square size={15} /> Stop worker</button>}
@@ -408,81 +459,71 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
           <form className="evaluation-body" onSubmit={queue}>
             {workerIssue && <TrainingIssue text={workerIssue} />}
             {missingCatalog && <TrainingIssue text="No compatible bases were returned. Restart make api from this checkout, then refresh Model Lab." />}
-            <label>Recipe<select value={kind} disabled={busy || checkingHub || backend?.starting} onChange={event => {
-              setKind(event.target.value as TrainingKind); setBaseId(''); setInputs({}); setUpload(undefined); setFileError(''); resetHubCheck();
-            }}>
-              {Object.entries(trainingNames).map(([value, title]) => <option key={value} value={value}>{title}</option>)}
-            </select></label>
             <label>Base source<select value={baseSource} disabled={busy || checkingHub} onChange={event => {
               setBaseSource(event.target.value === 'huggingface' ? 'huggingface' : 'bundled');
-              setInputs({}); setUpload(undefined); setFileError(''); setActionError(''); resetHubCheck();
-            }}><option value="bundled">Bundled models</option><option value="huggingface">Hugging Face</option></select></label>
+              setUpload(undefined); setFileError(''); setActionError(''); resetHubCheck();
+            }}><option value="bundled">Bundled text models</option><option value="huggingface">Hugging Face</option></select></label>
             {fromHub ? <div>
               <div className="training-hub-field">
                 <label>Hugging Face model ID<input value={hubModel} placeholder="organization/model-name" maxLength={193} required disabled={busy || checkingHub}
-                  spellCheck={false} onChange={event => { setHubModel(event.target.value); resetHubCheck(); }} /></label>
+                  spellCheck={false} onChange={event => { setHubModel(event.target.value); setUpload(undefined); setFileError(''); resetHubCheck(); }} /></label>
                 <button className="button" type="button" disabled={!canCheckHub} onClick={() => void checkModel()}>
                   <SearchCheck size={15} /> {checkingHub ? 'Checking...' : 'Check model'}</button>
               </div>
               {backend && !backend.huggingface_downloads && <p className="quiet" role="status">Hub downloads are disabled in local configuration.</p>}
+              {backend?.huggingface_downloads && <p className="quiet">Checkpoint limit: {fileSize(backend.huggingface_max_mib * 1024 ** 2)}</p>}
               {hubError && <TrainingIssue text={hubError} />}
               {checkedHub && <p className="quiet" role="status">Compatible checkpoint / {checkedHub.parameter_count.toLocaleString()} parameters / {' '}
-                {(checkedHub.download_bytes / 1024 ** 2).toFixed(2)} MiB / commit {checkedHub.huggingface_revision.slice(0, 12)}</p>}
+                {fileSize(checkedHub.download_bytes)} / commit {checkedHub.huggingface_revision.slice(0, 12)}</p>}
             </div> : <label>Base model<select value={model?.model_id ?? ''} disabled={!model || busy || backend?.starting} onChange={event => {
-              const next = models.find(choice => choice.model_id === event.target.value);
-              if (next?.modality !== model?.modality) { setUpload(undefined); setFileError(''); }
               setBaseId(event.target.value); setInputs({});
             }}>
               {!model && <option value="">No bases loaded</option>}
-              {(['text', 'image'] as const).map(modality => <optgroup key={modality} label={modality === 'text' ? 'Text' : 'Images'}>
-                {models.filter(choice => choice.modality === modality).map(choice => <option key={choice.model_id} value={choice.model_id}>
-                  {choice.name}{choice.image_size ? ` / ${choice.image_size} px` : ''}</option>)}
-              </optgroup>)}
+              {models.map(choice => <option key={choice.model_id} value={choice.model_id}>{choice.name}</option>)}
             </select></label>}
-            <details className="evaluation-disclosure">
-              <summary>Installed Ollama models{ollamaBases ? ` (${ollamaBases.length})` : ''}</summary>
-              {ollamaError ? <TrainingIssue text={ollamaError} /> : ollamaBases?.length ? <dl className="trace-fields">
-                {ollamaBases.map(item => <div className="document-metadata-pair" key={item.name}>
-                  <dt>{item.name}</dt><dd>{[item.family, item.format?.toUpperCase(), item.quantization].filter(Boolean).join(' / ')}
-                    <span className="policy-match-keys">{item.reason}</span></dd>
-                </div>)}
-              </dl> : <p className="quiet">{ollamaBases ? 'No installed Ollama tags.' : 'Checking installed models...'}</p>}
-            </details>
-            {loaded && backend?.ready && !fromHub && <p className="quiet">Worker startup base: {loaded.name}</p>}
-            {modality === 'text' && <label>Dataset source<select value={source} disabled={busy} onChange={event => {
-              setSource(event.target.value as typeof source); setUpload(undefined); setFileError('');
-            }}><option value="example">Bundled example</option><option value="upload">Upload dataset</option></select></label>}
-            {modality && <div className="evaluation-actions">
-              {modality === 'text' && <a className="button compact" href={`/api/training/datasets/${kind}/example`} target="_blank" rel="noopener noreferrer">
-                <BookOpen size={15} /> View example dataset</a>}
-              <a className="button compact" href={`/api/training/datasets/${kind}/example?modality=${modality}&download=true`} download>
-                <Download size={15} /> Download example dataset</a>
-            </div>}
-            {useUpload && modality && <div>
-              <label>{modality === 'image' ? 'Image dataset (ZIP)' : 'Text dataset (JSON)'}
-                <input key={`${kind}-${modality}-${baseSource}`} type="file" accept={modality === 'image' ? '.zip,application/zip' : '.json,application/json'}
+            {canChooseBase && <>
+              <label>Dataset source<select value={source} disabled={busy} onChange={event => {
+                setSource(event.target.value as typeof source); setUpload(undefined); setFileError('');
+              }}><option value="example">PII detection (synthetic)</option><option value="upload">Upload dataset</option></select></label>
+              <div className="evaluation-actions">
+                <a className="button compact" href="/api/training/datasets/example" target="_blank" rel="noopener noreferrer"><BookOpen size={15} /> View PII example</a>
+                <a className="button compact" href="/api/training/datasets/example?download=true" download><Download size={15} /> Download example</a>
+              </div>
+              {useUpload && <div>
+                <label>Text dataset file<input type="file"
                   required disabled={busy} onChange={event => {
                     const file = event.target.files?.[0];
-                    const invalid = file && (file.size === 0 || file.size > MAX_UPLOAD_BYTES);
-                    setFileError(invalid ? 'Choose a nonempty dataset of at most 10 MiB.' : '');
-                    setUpload(invalid ? undefined : file);
+                    const issue = file?.size === 0 ? 'Choose a nonempty dataset.' :
+                      file && datasetLimit && file.size > datasetLimit ? `The dataset exceeds the ${fileSize(datasetLimit)} upload limit.` : '';
+                    setFileError(issue); setUpload(issue ? undefined : file); setMapping({ format: 'auto' });
                   }} />
-              </label>
-              <a className="span-link" href="/api/guides/docs/workflows/model-and-training.md#dataset-formats" target="_blank" rel="noopener noreferrer"><BookOpen size={14} /> Dataset format</a>
-              {fileError && <TrainingIssue text={fileError} />}
-            </div>}
-            {!useUpload && dataset && <dl className="trace-fields"><DatasetFields dataset={dataset} /></dl>}
-            <div className="prompt-pair">
-              {controls?.map(control => <label key={control.name}>{control.label}
-                <input type="number" min={control.minimum} max={control.maximum} step={control.integer ? 1 : 'any'} required disabled={busy || checkingHub}
-                  value={inputs[control.name] ?? String(control.default)} onChange={event => {
-                    setInputs(current => ({ ...current, [control.name]: event.target.value }));
-                    if (control.name === 'max_tokens') resetHubCheck();
-                  }} />
-              </label>)}
-            </div>
-            <div className="evaluation-actions"><button className="button prompt-primary" type="submit" disabled={disabled || !canChooseBase || !controls || !(useUpload ? upload : dataset)}>
-              <Play size={15} /> {busy ? 'Queuing...' : 'Queue training'}</button></div>
+                </label>
+                {datasetLimit && <p className="quiet">{upload ? `${fileSize(upload.size)} / ` : ''}{fileSize(datasetLimit)} upload limit</p>}
+                {upload && <DatasetMappingFields mapping={mapping} provided={provided} onChange={setMapping} disabled={busy} />}
+                <a className="span-link" href="/api/guides/docs/workflows/model-and-training.md#dataset-formats" target="_blank" rel="noopener noreferrer"><BookOpen size={14} /> Dataset formats</a>
+                {fileError && <TrainingIssue text={fileError} />}
+              </div>}
+              {useUpload && <label>Dataset split<select value={splitMode} disabled={busy} onChange={event => setSplitMode(event.target.value as DatasetSplit['mode'])}>
+                <option value="percentages">Split by percentage</option><option value="provided">Use dataset splits</option>
+              </select></label>}
+              {!provided && <><div className="prompt-pair" role="group" aria-label="Dataset split percentages">
+                {splitNames.map(name => <label key={name}>{splitLabels[name]} %
+                  <input type="number" min={1} max={98} step={1} required disabled={busy} value={percentages[name]}
+                    onChange={event => setPercentages(current => ({ ...current, [name]: event.target.value }))} />
+                </label>)}
+              </div>{!validSplit && <TrainingIssue text={`Use whole percentages from 1 to 98 that total 100. Current total: ${total}%.`} />}</>}
+              <div className="prompt-pair" role="group" aria-label="Model settings">
+                {controls?.map(control => <label key={control.name}>{control.label}
+                  <input type="number" min={control.minimum} max={control.maximum} step={control.integer ? 1 : 'any'} required disabled={busy || checkingHub}
+                    value={inputs[control.name] ?? String(control.default)} onChange={event => setInputs(current => ({ ...current, [control.name]: event.target.value }))} />
+                </label>)}
+              </div>
+              <div className="evaluation-actions"><button className="button prompt-primary" type="submit" disabled={disabled || checkingHub || !controls || !validSplit || !(useUpload ? upload : dataset)}>
+                <Play size={15} /> {uploading ? 'Uploading...' : busy ? 'Queuing...' : 'Queue training'}</button>
+                {uploading && <button className="button compact" type="button" onClick={() => uploadRequest.current?.abort()}><X size={15} /> Cancel upload</button>}
+                {queued && <span className="quiet" role="status">A Model Lab job is already active.</span>}
+              </div>
+            </>}
           </form>
         </section>
         <section className="surface" aria-label="Training job history">
@@ -490,7 +531,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
           <div className="evaluation-body"><label>Inspect run<select value={runId} onChange={event => setRunId(event.target.value)} disabled={!jobs.length}>
             {!runId && <option value="">No job selected</option>}
             {runId && !jobs.some(job => job.run_id === runId) && <option value={runId}>Saved run / {runId.slice(0, 8)}</option>}
-            {jobs.map(job => <option key={job.run_id} value={job.run_id}>{trainingNames[job.config_snapshot.recipe.kind]} / {job.config_snapshot.operation} / {job.status} / {job.run_id.slice(0, 8)}</option>)}
+            {jobs.map(job => <option key={job.run_id} value={job.run_id}>{job.config_snapshot.recipe.base_model} / {job.config_snapshot.operation} / {job.status} / {job.run_id.slice(0, 8)}</option>)}
           </select></label>
           {active?.run.problem && <TrainingIssue text={active.run.problem.message} />}
           {active?.run.status === 'failed' && <div className="evaluation-actions"><button type="button" className="button compact" disabled={disabled}
@@ -503,7 +544,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
         <div className="panel-heading"><h2><Activity size={17} /> Job trace</h2></div>
         <p className="quiet padded" role="status">{runId && !traceError ? 'Opening saved job...' : 'No job selected.'}</p></section>}
     </div>
-    {active?.comparison && <HeldOut report={active.comparison} artifact={active.artifact} run={active.run} />}
+    {active?.comparison && <HeldOut key={runId} report={active.comparison} artifact={active.artifact} run={active.run} />}
     <section className="surface training-section" aria-label="Training artifact registry">
       <div className="panel-heading"><h2><Cpu size={17} /> Artifact registry</h2></div>
       {artifacts.length ? <div className="trace-table"><table><thead><tr><th scope="col">Artifact</th><th scope="col">Base model</th><th scope="col">Dataset</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
@@ -511,7 +552,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
           onClick={event => { if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); setArtifactId(item.artifact_id); } }}>
           {artifactName(item)}</a></th><td>{item.recipe.base_model}</td><td>{item.dataset.name} v{item.dataset.version}</td><td>{artifactStatus(item)}</td>
           <td><button type="button" className="button compact" disabled={disabled} onClick={() => {
-            if (window.confirm(`Reload ${trainingNames[item.kind]} v${item.version} for a held-out comparison?`)) void submit(`/artifacts/${encodeURIComponent(item.artifact_id)}/compare`);
+            if (window.confirm(`Reload ${artifactName(item)} for a held-out comparison?`)) void submit(`/artifacts/${encodeURIComponent(item.artifact_id)}/compare`);
           }}><Play size={13} /> Reload and compare</button></td></tr>)}</tbody>
       </table></div> : <p className="quiet padded">No registered training artifacts.</p>}
     </section>

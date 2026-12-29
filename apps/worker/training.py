@@ -32,7 +32,7 @@ async def serve(store: TrainingStore, settings: dict[str, str], worker_id: UUID)
             if not os.access(root, os.W_OK | os.X_OK):
                 raise TrainingError("training_storage", "The local training artifact directory is not writable.")
             requested = settings.get("GENAI_TRAINING_BOOT")
-            boot = EnableTraining.model_validate_json(requested) if requested else EnableTraining(kind="classifier", base_model_id="bert-tiny")
+            boot = EnableTraining.model_validate_json(requested) if requested else EnableTraining()
             recipe = Recipe.resolve(JobInput(**boot.model_dump()))
             resident = load_base(recipe, device).eval()
             backend = Backend(ready=True, device=next(resident.parameters()).device.type, libraries=dependencies(),

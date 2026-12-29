@@ -22,7 +22,9 @@ def tree_digest(directory: Path) -> str:
             raise TrainingError("artifact_changed", "The registered model contains an unexpected file type.")
         if path.is_file():
             with path.open("rb") as handle:
-                digest = hashlib.file_digest(handle, "sha256") if hasattr(hashlib, "file_digest") else hashlib.sha256(handle.read())
+                digest = hashlib.sha256()
+                for block in iter(lambda: handle.read(4 * 1024**2), b""):
+                    digest.update(block)
             digests.update(path.relative_to(directory).as_posix().encode() + b"\0" + digest.digest())
     return digests.hexdigest()
 

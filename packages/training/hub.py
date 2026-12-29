@@ -3,9 +3,10 @@ from dataclasses import dataclass
 from json import loads
 from pathlib import Path
 from re import fullmatch
+from shutil import disk_usage
 from tempfile import TemporaryDirectory
 
-from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+from huggingface_hub import HfApi, get_hf_file_metadata, hf_hub_download, hf_hub_url, snapshot_download
 from huggingface_hub.errors import GatedRepoError, HfHubHTTPError, RepositoryNotFoundError
 from huggingface_hub.utils import HFValidationError
 from requests import RequestException
@@ -42,6 +43,8 @@ class Checkpoint:
 
     def download(self, directory: Path) -> None:
         try:
+            if disk_usage(directory.parent).free < sum(self.files.values()):
+                raise TrainingError("hub_download_space", "There is not enough free disk space for the pinned checkpoint in the training directory.", 507)
             snapshot_download(self.model, revision=self.revision, endpoint=ENDPOINT, token=False, local_dir=directory,
                               allow_patterns=list(self.files), max_workers=2, etag_timeout=10)
             for name, size in self.files.items():
@@ -92,11 +95,25 @@ def inspect_checkpoint(recipe: Recipe, settings: Mapping[str, str]) -> Checkpoin
         raise TrainingError("hub_checkpoint_format", "Choose a model with standard safetensors weights. PyTorch pickle, GGUF, and adapter-only repositories are not accepted.", 422)
     if "config.json" not in files or not TOKENIZER_FILES.intersection(files):
         raise TrainingError("hub_checkpoint_format", "The model must include a Transformers config and a tokenizer.", 422)
-    selected = {name: files[name] for name in weights | {"config.json"} | TOKENIZER_FILES.intersection(files)}
-    if any(size is None or size < 0 for size in selected.values()) or sum(selected.values()) > limit:
-        raise TrainingError("hub_checkpoint_size", f"The public checkpoint exceeds the {limit // 1024**2} MiB download limit or lacks size metadata.", 422)
-    if files["config.json"] > 256 * 1024:
+    selected: dict[str, int] = {}
+    try:
+        for name in sorted(weights | {"config.json"} | TOKENIZER_FILES.intersection(files)):
+            size = files[name]
+            if size is None or size < 0:
+                url = hf_hub_url(recipe.huggingface_model, name, revision=model.sha, endpoint=ENDPOINT)
+                size = get_hf_file_metadata(url, token=False, timeout=10).size
+            if size is None or size < 0:
+                raise TrainingError("hub_checkpoint_size_unknown", "The Hub did not report the size of every checkpoint file. Choose a checkpoint with verifiable file sizes.", 422)
+            selected[name] = size
+    except (HfHubHTTPError, RequestException, OSError):
+        raise TrainingError("hub_unavailable", "Checkpoint file metadata is unavailable. Check HTTPS access and retry.") from None
+    if sum(selected.values()) > limit:
+        display_limit = f"{maximum // 1024} GiB" if maximum % 1024 == 0 else f"{maximum} MiB"
+        raise TrainingError("hub_checkpoint_size", f"The public checkpoint exceeds the {display_limit} download limit.", 422)
+    if selected["config.json"] > 256 * 1024:
         raise TrainingError("hub_checkpoint_format", "The model configuration exceeds the supported size.", 422)
+    if selected.get("model.safetensors.index.json", 0) > 16 * 1024**2:
+        raise TrainingError("hub_checkpoint_format", "The checkpoint shard index exceeds the supported size.", 422)
     return Checkpoint(recipe.huggingface_model, model.sha, selected)
 
 
@@ -106,8 +123,11 @@ def check_compatibility(body: HubCheckInput, settings: Mapping[str, str]) -> Hub
     with TemporaryDirectory(prefix="genai-hub-check-") as temporary:
         directory = Path(temporary)
         checkpoint.download_config(directory)
-        from packages.training.engine import hub_config, hub_parameter_count
+        from packages.training.engine import hub_config, hub_profile
 
-        count = hub_parameter_count(recipe, hub_config(directory))
+        count, controls = hub_profile(recipe, hub_config(directory))
+    token_limit = next(control for control in controls if control.name == "max_tokens").maximum
+    if body.max_tokens is not None and body.max_tokens > token_limit:
+        raise TrainingError("hub_token_limit", f"Choose a token limit of {token_limit} or less for this model.", 422)
     return HubCompatibility(**body.model_dump(), huggingface_revision=checkpoint.revision, parameter_count=count,
-                            download_bytes=sum(checkpoint.files.values()))
+                            download_bytes=sum(checkpoint.files.values()), controls=controls)

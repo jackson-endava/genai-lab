@@ -1,7 +1,8 @@
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from importlib.metadata import version
+from itertools import chain, islice
 from json import dumps
 from pathlib import Path
 
@@ -12,10 +13,13 @@ from PIL import Image
 from transformers import (AutoConfig, AutoModelForCausalLM, AutoModelForSequenceClassification, AutoTokenizer,
                           BertConfig, BertForMaskedLM, BertForSequenceClassification, GPT2Config, GPT2LMHeadModel,
                           PreTrainedTokenizerBase, ViTConfig, ViTForImageClassification)
+from transformers.models.auto.modeling_auto import MODEL_FOR_MASKED_LM_MAPPING_NAMES
 
 from packages.core.chat import Usage
-from packages.training.contracts import AdapterCompletion, AdapterGeneration, CaseResult, Comparison, Device, LossPoint, Recipe, Score, TrainingError
-from packages.training.datasets import Dataset, Example
+from packages.training.contracts import (HUB_MAX_MIB, AdapterCompletion, AdapterGeneration, CaseResult, Comparison, Device, HeldOutScores, LossPoint,
+                                         Recipe, Score, TrainingControl, TrainingError, hub_controls)
+from packages.training.datasets import Example
+from packages.training.imports import FileDataset, FileRows, TrainingData
 
 
 SPECIAL = ("[PAD]", "[UNK]", "[BOS]", "[EOS]", "[SEP]", "[MASK]")
@@ -23,6 +27,7 @@ PAD, UNK, BOS, EOS, SEP, MASK = range(len(SPECIAL))
 Progress = Callable[[LossPoint], None]
 TextTokenizer = Tokenizer | PreTrainedTokenizerBase
 LOCAL_WEIGHTS = {"local_files_only": True, "trust_remote_code": False, "use_safetensors": True}
+REPORT_CASES = 128
 
 
 def dependencies() -> dict[str, str]:
@@ -58,13 +63,23 @@ def load_base(recipe: Recipe, device: Device, *, vocab_size: int = 64, labels: t
     return ViTForImageClassification(config).to(device)
 
 
-def make_tokenizer(dataset: Dataset) -> Tokenizer:
+def make_tokenizer(dataset: TrainingData) -> Tokenizer:
     lex = pre_tokenizers.Whitespace()
     lower = normalizers.Lowercase() if dataset.kind == "classifier" else None
-    corpus = [row.prompt for row in dataset.pretrain + dataset.train]
+    prompts = (row.prompt for row in chain(dataset.pretrain, dataset.train))
+    tokens = set()
+
+    def collect(texts: Iterable[str], maximum: int | None) -> None:
+        for text in texts:
+            for token, _ in lex.pre_tokenize_str(lower.normalize_str(text) if lower else text):
+                tokens.add(token)
+                if maximum is not None and len(tokens) >= maximum:
+                    return
+
+    bounded = isinstance(dataset, FileDataset)
     if dataset.kind == "adapter":
-        corpus.extend(row.target for row in dataset.pretrain + dataset.train)
-    tokens = {token for text in corpus for token, _ in lex.pre_tokenize_str(lower.normalize_str(text) if lower else text)}
+        collect((row.target for row in chain(dataset.pretrain, dataset.train)), 8192 if bounded else None)
+    collect(prompts, 32768 if bounded else None)
     tokenizer = Tokenizer(models.WordLevel({token: index for index, token in enumerate((*SPECIAL, *sorted(tokens - set(SPECIAL))))}, unk_token=SPECIAL[UNK]))
     tokenizer.pre_tokenizer = lex
     tokenizer.normalizer = lower
@@ -118,16 +133,28 @@ def generation_batch(rows: list[Example], tokenizer: TextTokenizer, recipe: Reci
     return dict(input_ids=tokens, attention_mask=padded([[1] * len(row) for row in combined], 0, device), labels=labels)
 
 
-def train(model, rows: list[Example], batch, recipe: Recipe, *, series, epochs: int, rate: float,
+def batches(rows: Iterable[Example], size: int) -> Iterator[list[Example]]:
+    iterator = iter(rows)
+    while group := list(islice(iterator, size)):
+        yield group
+
+
+def shuffled_batches(rows: list[Example] | FileRows, size: int, shuffle: torch.Generator) -> Iterator[list[Example]]:
+    windows = batches(rows, size * 16) if isinstance(rows, FileRows) else (rows,)
+    for window in windows:
+        order = torch.randperm(len(window), generator=shuffle).tolist()
+        for offset in range(0, len(window), size):
+            yield [window[index] for index in order[offset:offset + size]]
+
+
+def train(model, rows: list[Example] | FileRows, batch, recipe: Recipe, *, series, epochs: int, rate: float,
           progress: Progress, checkpoint: Path | None = None) -> None:
     optimizer = torch.optim.AdamW([parameter for parameter in model.parameters() if parameter.requires_grad], lr=rate)
     shuffle = torch.Generator().manual_seed(recipe.seed)
     model.train()
     for epoch in range(1, epochs + 1):
-        order = torch.randperm(len(rows), generator=shuffle).tolist()
         total = 0.0
-        for offset in range(0, len(rows), recipe.batch_size):
-            examples = [rows[index] for index in order[offset:offset + recipe.batch_size]]
+        for examples in shuffled_batches(rows, recipe.batch_size, shuffle):
             optimizer.zero_grad(set_to_none=True)
             loss = model(**batch(examples)).loss
             value = float(loss.detach())
@@ -144,7 +171,7 @@ def train(model, rows: list[Example], batch, recipe: Recipe, *, series, epochs: 
             progress(LossPoint(series=series, epoch=epoch, epochs=epochs, loss=total / len(rows), checkpoint=saved))
 
 
-def train_classifier(dataset: Dataset, tokenizer: Tokenizer, recipe: Recipe, device: Device, output: Path,
+def train_classifier(dataset: TrainingData, tokenizer: Tokenizer, recipe: Recipe, device: Device, output: Path,
                      progress: Progress, candidate_started: Callable[[], None]) -> tuple[int, int]:
     labels = tuple(sorted({row.target for row in dataset.train}))
     label_ids = {label: index for index, label in enumerate(labels)}
@@ -192,7 +219,7 @@ def parameters(model) -> tuple[int, int]:
             sum(parameter.numel() for parameter in model.parameters()))
 
 
-def train_adapter(dataset: Dataset, tokenizer: Tokenizer, recipe: Recipe, device: Device, output: Path,
+def train_adapter(dataset: TrainingData, tokenizer: Tokenizer, recipe: Recipe, device: Device, output: Path,
                   progress: Progress, candidate_started: Callable[[], None]) -> tuple[int, int]:
     base = load_base(recipe, device, vocab_size=tokenizer.get_vocab_size())
 
@@ -212,29 +239,24 @@ def train_adapter(dataset: Dataset, tokenizer: Tokenizer, recipe: Recipe, device
     return parameters(candidate)
 
 
-def image_pixels(dataset: Dataset, rows: list[Example], size: int) -> dict[str, torch.Tensor]:
-    pixels = {}
+def image_batch(dataset: TrainingData, rows: list[Example], size: int, label_ids: dict[str, int], device: Device) -> dict:
+    pixels = []
     for row in rows:
         with dataset.image(row) as original, original.resize((size, size), Image.Resampling.BILINEAR) as image:
             data = torch.frombuffer(bytearray(image.tobytes()), dtype=torch.uint8)
-            pixels[row.image or ""] = data.reshape(size, size, 3).permute(2, 0, 1).float().div_(127.5).sub_(1)
-    return pixels
-
-
-def image_batch(rows: list[Example], pixels: dict[str, torch.Tensor], label_ids: dict[str, int], device: Device) -> dict:
-    return dict(pixel_values=torch.stack([pixels[row.image or ""] for row in rows]).to(device),
+            pixels.append(data.reshape(size, size, 3).permute(2, 0, 1).float().div_(127.5).sub_(1))
+    return dict(pixel_values=torch.stack(pixels).to(device),
                 labels=torch.tensor([label_ids[row.target] for row in rows], dtype=torch.long, device=device))
 
 
-def train_images(dataset: Dataset, recipe: Recipe, device: Device, output: Path, size: int,
+def train_images(dataset: TrainingData, recipe: Recipe, device: Device, output: Path, size: int,
                  progress: Progress, candidate_started: Callable[[], None]) -> tuple[int, int]:
     labels = tuple(sorted({row.target for row in dataset.train}))
     label_ids = {label: index for index, label in enumerate(labels)}
-    pixels = image_pixels(dataset, dataset.pretrain + dataset.train, size)
     base = load_base(recipe, device, labels=labels)
 
     def batch(rows):
-        return image_batch(rows, pixels, label_ids, device)
+        return image_batch(dataset, rows, size, label_ids, device)
 
     train(base, dataset.pretrain or dataset.train, batch, recipe, series="pretrain", epochs=recipe.base_epochs,
           rate=recipe.base_learning_rate, progress=progress)
@@ -256,7 +278,7 @@ def train_images(dataset: Dataset, recipe: Recipe, device: Device, output: Path,
     return parameters(candidate)
 
 
-def check_modality(dataset: Dataset, recipe: Recipe) -> int | None:
+def check_modality(dataset: TrainingData, recipe: Recipe) -> int | None:
     size = recipe.profile.image_size
     if dataset.modality != ("image" if size else "text"):
         raise TrainingError("incompatible_training_dataset", "The dataset modality does not match the selected base.", 422)
@@ -284,24 +306,42 @@ def hub_config(path: Path):
 
 
 def hub_parameter_count(recipe: Recipe, config) -> int:
-    max_positions = getattr(config, "max_position_embeddings", None)
-    if isinstance(max_positions, int) and recipe.max_tokens > max_positions:
-        raise TrainingError("hub_token_limit", f"Choose a token limit of {max_positions} or less for this model.", 422)
+    if config.is_encoder_decoder or any(getattr(config, name, None) is not None for name in ("vision_config", "audio_config")):
+        raise TrainingError("hub_model_incompatible", "Choose a causal text checkpoint without image or audio inputs.", 422)
+    if not config.is_decoder and config.model_type in MODEL_FOR_MASKED_LM_MAPPING_NAMES:
+        raise TrainingError("hub_model_incompatible", "This checkpoint is an encoder. Choose a causal text model that can generate replies.", 422)
     try:
         with torch.device("meta"):
             skeleton = hub_model_type(recipe).from_config(config, trust_remote_code=False)
     except (OSError, ValueError, RuntimeError, TypeError, ImportError) as error:
         raise TrainingError("hub_model_incompatible", "This checkpoint is not compatible with the selected built-in Transformers recipe.", 422) from error
-    if skeleton.main_input_name != "input_ids":
-        raise TrainingError("hub_model_incompatible", "Hugging Face bases must accept text input for this training recipe.", 422)
+    if (skeleton.main_input_name != "input_ids" or not skeleton.can_generate()
+            or (config.architectures and type(skeleton).__name__ not in config.architectures)):
+        raise TrainingError("hub_model_incompatible", "Choose a checkpoint saved for causal text generation.", 422)
     count = sum(parameter.numel() for parameter in skeleton.parameters())
-    limit = 100_000_000 if recipe.kind == "classifier" else 300_000_000
+    limit = HUB_MAX_MIB * 1024**2 // 2
     if count > limit:
-        raise TrainingError("hub_model_parameters", f"Choose a {recipe.kind} base with at most {limit:,} parameters for this local lab.", 422)
+        raise TrainingError("hub_model_parameters", f"Choose an unquantized base with at most {limit:,} parameters for this local lab.", 422)
     return count
 
 
-def train_hub(dataset: Dataset, recipe: Recipe, device: Device, output: Path, checkpoint: Path,
+def hub_profile(recipe: Recipe, config) -> tuple[int, list[TrainingControl]]:
+    count = hub_parameter_count(recipe, config)
+    context = getattr(config, "max_position_embeddings", None)
+    window = context if isinstance(context, int) else 128
+    if window < 32:
+        raise TrainingError("hub_token_limit", "This checkpoint needs a context window of at least 32 tokens.", 422)
+    return count, hub_controls(recipe.kind, parameter_count=count, context_window=window)
+
+
+def validate_hub_settings(recipe: Recipe, checkpoint: Path) -> None:
+    _, controls = hub_profile(recipe, hub_config(checkpoint))
+    for control in controls:
+        if not control.minimum <= getattr(recipe, control.name) <= control.maximum:
+            raise TrainingError("training_input_range", f"{control.label} must be between {control.minimum} and {control.maximum} for this base.", 422)
+
+
+def train_hub(dataset: TrainingData, recipe: Recipe, device: Device, output: Path, checkpoint: Path,
               progress: Progress, candidate_started: Callable[[], None]) -> tuple[int, int]:
     tokenizer = hub_tokenizer(checkpoint)
     config = hub_config(checkpoint)
@@ -312,8 +352,7 @@ def train_hub(dataset: Dataset, recipe: Recipe, device: Device, output: Path, ch
         config.label2id = {label: index for index, label in enumerate(labels)}
         config.problem_type = "single_label_classification"
     elif tokenizer.eos_token_id is None or any(len(target_ids(tokenizer, row.target)) >= recipe.completion_limit for row in dataset.examples):
-        raise TrainingError("hub_target_tokens", "A text LoRA base needs an EOS token and targets that fit the response token budget.", 422)
-    hub_parameter_count(recipe, config)
+        raise TrainingError("hub_target_tokens", "The tokenizer needs an end-of-sequence token, and targets must fit the response token budget.", 422)
     try:
         candidate = hub_model_type(recipe).from_pretrained(checkpoint, config=config, ignore_mismatched_sizes=recipe.kind == "classifier",
                                                           dtype=torch.float32, **LOCAL_WEIGHTS).to(device)
@@ -344,7 +383,7 @@ def train_hub(dataset: Dataset, recipe: Recipe, device: Device, output: Path, ch
     return parameters(candidate)
 
 
-def fit(dataset: Dataset, recipe: Recipe, device: Device, output: Path, progress: Progress,
+def fit(dataset: TrainingData, recipe: Recipe, device: Device, output: Path, progress: Progress,
         candidate_started: Callable[[], None], checkpoint: Path | None = None) -> tuple[int, int]:
     size = check_modality(dataset, recipe)
     torch.manual_seed(recipe.seed)
@@ -435,58 +474,69 @@ def complete_adapter(output: Path, request: AdapterGeneration) -> AdapterComplet
 
 
 @torch.inference_mode()
-def predict(model, rows: list[Example], tokenizer: TextTokenizer | None, recipe: Recipe, device: Device,
-            pixels: dict[str, torch.Tensor] | None = None) -> tuple[list[str], Score]:
+def predict(model, dataset: TrainingData, rows: list[Example] | FileRows, tokenizer: TextTokenizer | None, recipe: Recipe, device: Device,
+            size: int | None) -> tuple[list[str], Score]:
     model.eval()
     outputs = []
     loss_total = 0.0
     weight = 0
-    classification = pixels is not None or recipe.kind == "classifier"
+    correct = 0
+    classification = size is not None or recipe.kind == "classifier"
     label_ids = {label: index for index, label in model.config.id2label.items()} if classification else {}
-    for offset in range(0, len(rows), recipe.batch_size):
-        batch_rows = rows[offset:offset + recipe.batch_size]
+    for batch_rows in batches(rows, recipe.batch_size):
         if classification:
-            if pixels is not None:
-                batch = image_batch(batch_rows, pixels, label_ids, device)
+            if size is not None:
+                batch = image_batch(dataset, batch_rows, size, label_ids, device)
             else:
                 assert tokenizer is not None
                 batch = classification_batch(batch_rows, tokenizer, recipe, device, label_ids)
             measured = model(**batch)
-            outputs.extend(model.config.id2label[index] for index in measured.logits.argmax(dim=-1).tolist())
+            predictions = [model.config.id2label[index] for index in measured.logits.argmax(dim=-1).tolist()]
             count = len(batch_rows)
         else:
             assert tokenizer is not None
             batch = generation_batch(batch_rows, tokenizer, recipe, device)
             measured = model(**batch)
             count = int(batch["labels"].ne(-100).sum())
-            for row in batch_rows:
-                outputs.append(generate_adapter(model, tokenizer, recipe, device, row.prompt, recipe.completion_limit).text)
+            predictions = [generate_adapter(model, tokenizer, recipe, device, row.prompt, recipe.completion_limit).text for row in batch_rows]
+        correct += sum(prediction == row.target for prediction, row in zip(predictions, batch_rows, strict=True))
+        outputs.extend(predictions[:REPORT_CASES - len(outputs)])
         loss_total += float(measured.loss) * count
         weight += count
     if not math.isfinite(loss_total):
         raise TrainingError("nonfinite_comparison", "The loaded model did not produce finite validation loss.")
-    return outputs, Score(loss=loss_total / weight, total=len(rows),
-                          correct=sum(output == row.target for output, row in zip(outputs, rows)))
+    return outputs, Score(loss=loss_total / weight, total=len(rows), correct=correct)
 
 
-def compare(dataset: Dataset, recipe: Recipe, device: Device, output: Path) -> Comparison:
+def case_results(rows: list[Example] | FileRows, baseline: list[str], candidate: list[str]) -> list[CaseResult]:
+    return [CaseResult(prompt=(row.image or row.prompt)[:4096], expected=row.target[:4096], baseline=before[:4096], candidate=after[:4096])
+            for row, before, after in zip(islice(rows, REPORT_CASES), baseline, candidate, strict=True)]
+
+
+def compare(dataset: TrainingData, recipe: Recipe, device: Device, output: Path) -> Comparison:
     size = check_modality(dataset, recipe)
     tokenizer = (hub_tokenizer(output / "tokenizer") if recipe.huggingface_model else
                  Tokenizer.from_file(str(output / "tokenizer.json")) if size is None else None)
-    pixels = image_pixels(dataset, dataset.validation, size) if size is not None else None
     model_type = ViTForImageClassification if size is not None else BertForSequenceClassification if recipe.kind == "classifier" else GPT2LMHeadModel
     if recipe.huggingface_model:
         model_type = hub_model_type(recipe)
     baseline_path = "baseline" if recipe.kind == "classifier" and not recipe.huggingface_model else "base"
     baseline = model_type.from_pretrained(output / baseline_path, **LOCAL_WEIGHTS).to(device)
-    left, left_score = predict(baseline, dataset.validation, tokenizer, recipe, device, pixels)
+    test_rows = dataset.test if isinstance(dataset, FileDataset) else []
+
+    def score(model, rows):
+        return predict(model, dataset, rows, tokenizer, recipe, device, size)
+
+    left, left_score = score(baseline, dataset.validation)
+    baseline_test = score(baseline, test_rows) if test_rows else None
     if recipe.kind == "classifier":
         del baseline
         model = model_type.from_pretrained(output / "candidate", **LOCAL_WEIGHTS).to(device)
     else:
         model = load_adapter(baseline, output, device)
-    right, right_score = predict(model, dataset.validation, tokenizer, recipe, device, pixels)
-    return Comparison(metric="classification_accuracy" if pixels is not None or recipe.kind == "classifier" else "format_exact_match",
-                      baseline=left_score, candidate=right_score, cases=[CaseResult(
-                              prompt=row.image or row.prompt, expected=row.target, baseline=before, candidate=after,
-                          ) for row, before, after in zip(dataset.validation, left, right)])
+    right, right_score = score(model, dataset.validation)
+    candidate_test = score(model, test_rows) if test_rows else None
+    return Comparison(metric="classification_accuracy" if size is not None or recipe.kind == "classifier" else "format_exact_match",
+                      baseline=left_score, candidate=right_score, cases=case_results(dataset.validation, left, right),
+                      test=HeldOutScores(baseline=baseline_test[1], candidate=candidate_test[1]) if baseline_test and candidate_test else None,
+                      test_cases=case_results(test_rows, baseline_test[0], candidate_test[0]) if baseline_test and candidate_test else [])

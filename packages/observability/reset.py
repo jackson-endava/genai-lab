@@ -13,6 +13,7 @@ from packages.observability.store import TraceStore
 from packages.retrieval.contracts import ModelIdentity
 from packages.retrieval.runtime import RetrievalRuntime, collection_for
 from packages.training.artifacts import artifact_root, remove_artifact
+from packages.training.datasets import dataset_directory
 
 
 LAB_TABLES = (
@@ -29,10 +30,11 @@ class ResetBusy(RuntimeError):
     pass
 
 
-def remove_files(files: DocumentFiles, training: Path, keys: set[str], artifacts: list[str], staging: list[str]) -> None:
+def remove_files(files: DocumentFiles, training: Path, datasets: Path, keys: set[str], artifacts: list[str], staging: list[str]) -> None:
     files.discard_artifacts(keys)
     for name in artifacts + staging:
         remove_artifact(training / name)
+    remove_artifact(datasets)
 
 
 async def document_indexes(connection) -> set[tuple[str, UUID]]:
@@ -59,6 +61,7 @@ async def document_indexes(connection) -> set[tuple[str, UUID]]:
 async def reset_lab(traces: TraceStore, settings: Mapping[str, str]) -> None:
     files = DocumentFiles(settings)
     training = artifact_root(settings)
+    datasets = dataset_directory(training)
     paths = [location.resolve() for location in (files.blobs, files.inbox, training)]
     if training.is_symlink() or any(first.is_relative_to(second) for index, first in enumerate(paths)
                                     for other, second in enumerate(paths) if index != other):
@@ -89,7 +92,7 @@ async def reset_lab(traces: TraceStore, settings: Mapping[str, str]) -> None:
             await cache.clear_instance(vectors, instance)
             for collection, index_id in sorted(indexes):
                 await vectors.remove(collection, index_id)
-            await asyncio.to_thread(remove_files, files, training, keys, artifacts, staging)
+            await asyncio.to_thread(remove_files, files, training, datasets, keys, artifacts, staging)
         finally:
             await vectors.close()
             await cache.close()

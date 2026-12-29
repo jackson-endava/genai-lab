@@ -11,7 +11,7 @@ Use the [README quick start](README.md#quick-start) to launch the lab, then use 
 | [Prompt Lab](docs/workflows/prompt-lab.md) | 05 | Save versions, diff and preview, run local chat or document-scoped trials, approve, promote or roll back; record comparison requests |
 | [Evaluation Studio](docs/workflows/evaluations.md) | 06 | Version datasets, compare System and RAG/User prompts with the selected model, inspect scores, retry, and export |
 | [Cache Lab](docs/workflows/cache-lab.md) | 07 | Warm eligible answers, inspect hits in Chat and Traces, and compare scope, expiry, invalidation, and audit results |
-| [Model and Training Lab](docs/workflows/model-and-training.md) | 02, 08 | Train a bundled or checked public base, rename registered artifacts, export base/LoRA/trained weights, and select approved causal variants for Chat and evaluations |
+| [Model and Training Lab](docs/workflows/model-and-training.md) | 02, 08 | Choose a text base, train on the synthetic PII example or mapped uploads, review validation and test, and use approved models in Chat and evaluations |
 | [Governance Studio](docs/workflows/governance.md) | 09 | Draft and preview local detectors, set literal redaction replacements, approve activation, and inspect decisions for governed Chat, which is on by default |
 | [Operations](docs/workflows/operations.md) | 10 | Follow version lineage, compare and replay governed local Chat, export sanitized traces, or reset local lab data with confirmation |
 

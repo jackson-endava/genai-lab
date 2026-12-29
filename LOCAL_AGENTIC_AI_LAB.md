@@ -28,7 +28,7 @@ A learner can:
 4. Replace, edit, or delete a source document and watch incremental synchronization, index changes, and affected cache invalidation.
 5. Change a prompt, save a **candidate** version, automatically run baseline-versus-candidate evaluations on a fixed dataset, inspect diffs, and approve promotion or rollback.
 6. Add a denied topic or blocked phrase in the UI; test permitted and denied examples; see policy decisions and regression metrics.
-7. Fine-tune a small model/classifier or LoRA adapter offline, register the artifact, and compare it with the baseline.
+7. Fine-tune a small causal text model, compare it with its base on separate holdouts, and approve a version for Chat.
 8. Replay a previous execution using a recorded configuration snapshot and see where results differ.
 
 All screens must show **real backend events**, not fabricated demonstration timings or fake success states. Example/seed data must be clearly labeled.
@@ -48,7 +48,7 @@ All screens must show **real backend events**, not fabricated demonstration timi
 | M09 | Semantic cache | Exact key, vector candidates, eligibility/equivalence validation, TTL, scoped invalidation, observability |
 | M13 | Guardrails | Denied topics, word/regex filters, PII detection, injection checks, input/output rules, policy versioning, review decisions |
 | M14 | Evaluations | Versioned datasets, retrieval metrics, response quality, guardrail precision/recall, regressions, comparisons |
-| M15 | Fine-tuning | Small-model training, offline text classification, LoRA/QLoRA, artifact registry, held-out baseline comparisons |
+| M15 | Fine-tuning | Base selection, causal text training, train/validation/test splits, artifact registry, approved Chat models |
 | M16 | Observability | Cross-workflow traces, spans, events, timings, token counts, artifacts, failures, replay, comparison |
 | M17 | UI workbench | Chat, ingestion explorer, retrieval explorer, prompt lab, cache explorer, governance, evaluation, model lab |
 | M18 | Security | Local auth if needed, path restrictions, prompt-injection boundaries, PII-safe logs, explicit permissions |
@@ -229,9 +229,11 @@ Evaluate:
 
 Provide a UI for baseline/candidate comparison, individual failures, diffed traces, metric trends, and exportable JSON/CSV reports. Run relevant evaluations after prompt, retrieval configuration, document index, guardrail policy, and adapter changes. Distinguish running an evaluation from *promotion*; promotions require approval.
 
-## 11. Fine-tuning and adapters
+## 11. Text model fine-tuning
 
-Provide isolated experiments for supervised classifier fine-tuning and LoRA, each with a choice of compatible local base profiles and text or image datasets. Use a small generative base for text LoRA and an image classifier for image LoRA. Let users enable the optional training worker, upload a validated dataset, and set hyperparameters supported by the selected base and recipe. Pin the base, dataset and settings per run. Include held-out splits, loss curves, checkpoints, artifact/version registry, and baseline-versus-candidate inference after reloading weights. Prefer a CPU demonstration; only add CUDA or quantization after verifying backend and package compatibility. Registration must not silently change serving.
+Let learners select a bundled causal text profile or confirm a compatible public Hugging Face checkpoint before setting model-specific hyperparameters. Offer the synthetic PII detection exercise and licensed text uploads. Pin the base, dataset, import mapping, and train/validation/test plan per run. Train one model at a time in the optional worker and record loss, checkpoints, and comparisons against the base on separate held-out splits. Prefer a CPU demonstration. Preserve model cards, export, rename, and approval; approval makes a version selectable in Chat without changing the current model.
+
+Allow compatible public safetensors checkpoints and local text dataset uploads up to 10 GiB each. Keep large payloads on local disk. Let users map their own record layouts and fields without adopting the bundled dataset schema. Compatibility and available hardware still govern training and serving.
 
 ## 12. UI information architecture
 
@@ -244,7 +246,7 @@ Provide isolated experiments for supervised classifier fine-tuning and LoRA, eac
 | Cache Lab | Exact/semantic candidates, scores, gates, hit/miss, TTL, invalidation lineage |
 | Governance Studio | Denied topics, word/regex filters, policy versions, test console, false-positive analysis, per-run Chat policy trace |
 | Evaluation Studio | Datasets, runs, metrics, side-by-side outputs, regression diff, export |
-| Model & Training Lab | Chat base model selection, installed models by role, load/unload, training jobs, comparisons, model cards, version approval and deletion, approved text LoRA import |
+| Model & Training Lab | Installed model inventory and load/unload in Models; checked training bases, text datasets, comparisons, model cards, version approval and deletion in Model Lab |
 | Operations | Service health, logs (sanitized), job queue, storage/index versions, replay and failures |
 
 Every significant action must create a backend workflow run and visible trace. Use React Flow for visual graphs; clicking a node opens its config, inputs, outputs, artifacts, timing, and status. Offer accessible list/table alternatives. UI must clearly label simulated fixtures, approximate metrics, and unavailable services. For document create/update/delete, prompt edit/compare/promote/rollback, evaluation dataset/run changes, cache invalidation, guardrail policy edits, and adapter changes, show a dedicated **before → workflow stages → after** view, live event progress, version diff, affected downstream components, failure/retry, and relevant re-evaluation/invalidation. Every page must have a short maintained workflow Markdown linked from the UI help area.
@@ -429,9 +431,9 @@ Build versioned datasets, runner, frozen baseline/candidate snapshots, per-case 
 
 Build exact + semantic lookup, similarity/equivalence gates, TTL, version-aware eligibility and invalidation, cache explorer, and metrics. **Exit:** validated paraphrases hit while questions requiring different evidence or changed document/prompt/policy versions miss; UI shows cache lifecycle and invalidation lineage.
 
-### Phase 8 — Fine-tuning and adapters
+### Phase 8 — Text model fine-tuning
 
-Train small classifier and LoRA jobs on compatible text or image bases; add dataset upload, on-demand worker controls, artifact/version registry, and comparison UI. **Exit:** reproducible training and baseline comparisons after reloading artifacts, without assuming an accelerator.
+Train a bundled or confirmed public causal text base with a synthetic PII example or a mapped upload. **Exit:** one training job at a time, reproducible validation and test comparisons on CPU, and an approved model usable in Chat with saved artifact lineage.
 
 ### Phase 9 — Guardrails and governance
 
@@ -455,8 +457,7 @@ Integrate cross-workflow tracing, comparisons, replay, failure injection, option
 | Prompt regression | Add mandatory citations to v2 | prompt diff, evaluations, promotion |
 | Guardrail policy | Deny a sample topic; test legitimate exceptions | denied topics, word filters, false positives |
 | Prompt injection | Insert malicious instructions into a retrieved PDF | trust boundaries, guardrail testing |
-| Fine-tuned classifier | Train on labeled AWS topics | dataset, training, inference, comparisons |
-| LoRA experiment | Train small model on a narrow formatting task | adapters, artifact registry, baseline comparison |
+| Fine-tuned text model | Train on synthetic PII labels, compare separate holdouts, and select the approved result in Chat | dataset, training, model cards, inference, trace lineage |
 
 Seed a small legally redistributable or user-supplied AWS-focused document collection and a versioned 30–50-question evaluation set. Documentation content may become stale; show source date and index version. Fixtures must not be misrepresented as current AWS pricing, region availability, or API state.
 

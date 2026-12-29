@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_f
 from packages.core.chat import Usage
 from packages.core.settings import number
 from packages.observability.contracts import Problem, RunIdentity, SpanIdentity, SpanStatus
-from packages.training.datasets import DatasetSummary, Kind, Modality
+from packages.training.datasets import MAX_DATASET_BYTES, DatasetImport, DatasetSplit, DatasetSummary, Kind, Modality
 
 
 Device = Literal["cpu", "cuda"]
@@ -82,9 +82,13 @@ def tuning_controls(kind: Kind, profile: BaseModelProfile) -> list[TrainingContr
     return controls
 
 
-def hub_controls(kind: Kind) -> list[TrainingControl]:
-    defaults = {"epochs": 3, "learning_rate": 0.0002, "batch_size": 2}
-    return [control.model_copy(update={"default": defaults[control.name]}) if control.name in defaults else control
+def hub_controls(kind: Kind, *, parameter_count: int = 0, context_window: int = 128) -> list[TrainingControl]:
+    large = parameter_count >= 1_000_000_000
+    maximum_tokens = min(context_window, 128)
+    bounds = {"epochs": {"default": 2 if large else 3}, "learning_rate": {"default": 0.0001 if large else 0.0002},
+              "batch_size": {"default": 2, "maximum": 2 if large else 16},
+              "max_tokens": {"default": min(64, maximum_tokens), "maximum": maximum_tokens}}
+    return [control.model_copy(update=bounds[control.name]) if control.name in bounds else control
             for control in tuning_controls(kind, BASE_MODELS[DEFAULT_MODELS[kind]])
             if control.name not in {"base_epochs", "base_learning_rate"}]
 
@@ -92,7 +96,7 @@ def hub_controls(kind: Kind) -> list[TrainingControl]:
 class JobInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
-    kind: Kind
+    kind: Kind = "adapter"
     base_model_id: ModelKey | None = None
     huggingface_model: HubModel | None = None
     huggingface_revision: HubRevision | None = None
@@ -104,6 +108,7 @@ class JobInput(BaseModel):
     batch_size: int | None = None
     max_tokens: int | None = None
     lora_rank: int | None = None
+    split: DatasetSplit | None = None
 
 
 class Recipe(BaseModel):
@@ -127,6 +132,10 @@ class Recipe(BaseModel):
         return BASE_MODELS[self.base_model_id or DEFAULT_MODELS[self.kind]]
 
     @property
+    def text_generation(self) -> bool:
+        return self.kind == "adapter" and self.profile.architecture == "gpt2"
+
+    @property
     def completion_limit(self) -> int:
         return 10 if self.revision == "tiny-transformers-v1" else min(32, self.max_tokens // 2)
 
@@ -142,11 +151,11 @@ class Recipe(BaseModel):
             raise TrainingError("hub_model_required", "A Hugging Face revision requires a public model ID.", 422)
         model_id = body.base_model_id or DEFAULT_MODELS[body.kind]
         profile = BASE_MODELS[model_id]
-        if body.kind not in profile.kinds:
-            raise TrainingError("incompatible_base_model", "Choose a base model that supports the selected training recipe.", 422)
+        if body.kind != "adapter" or profile.architecture != "gpt2":
+            raise TrainingError("incompatible_base_model", "Choose a causal text model that can generate replies in Chat.", 422)
         available = hub_controls(body.kind) if body.huggingface_model else tuning_controls(body.kind, profile)
         controls = {control.name: control for control in available}
-        supplied = body.model_dump(exclude_none=True, exclude={"kind", "base_model_id", "huggingface_model", "huggingface_revision"})
+        supplied = body.model_dump(exclude_none=True, exclude={"kind", "base_model_id", "huggingface_model", "huggingface_revision", "split"})
         if supplied.keys() - controls.keys():
             raise TrainingError("unsupported_training_input", "A setting does not apply to the selected base and recipe.", 422)
         values = {name: supplied.get(name, control.default) for name, control in controls.items()}
@@ -163,6 +172,8 @@ class Snapshot(BaseModel):
     operation: Literal["train", "compare"]
     dataset: DatasetSummary
     recipe: Recipe
+    dataset_import: DatasetImport | None = None
+    dataset_split: DatasetSplit | None = None
     source_artifact_id: UUID | None = None
     retry_of: UUID | None = None
     device: Device | None = None
@@ -207,15 +218,20 @@ class CaseResult(BaseModel):
     candidate: str
 
 
-class ComparisonSummary(BaseModel):
-    schema_version: Literal[1] = 1
-    metric: Literal["intent_accuracy", "classification_accuracy", "format_exact_match"]
+class HeldOutScores(BaseModel):
     baseline: Score
     candidate: Score
 
 
+class ComparisonSummary(HeldOutScores):
+    schema_version: Literal[1] = 1
+    metric: Literal["intent_accuracy", "classification_accuracy", "format_exact_match"]
+    test: HeldOutScores | None = None
+
+
 class Comparison(ComparisonSummary):
     cases: list[CaseResult]
+    test_cases: list[CaseResult] = Field(default_factory=list)
 
 
 class Artifact(BaseModel):
@@ -238,7 +254,7 @@ class Artifact(BaseModel):
     @computed_field
     @property
     def chat_compatible(self) -> bool:
-        return self.recipe.kind == "adapter" and self.recipe.profile.architecture == "gpt2"
+        return self.recipe.text_generation
 
     @property
     def chat_model_name(self) -> str:
@@ -314,24 +330,24 @@ class TrainingModel(BaseModel):
     controls: list[TrainingControl]
 
 
-TRAINING_MODELS = [TrainingModel(model_id=model_id, name=profile.label, kind=kind, modality=profile.modality,
-                                 image_size=profile.image_size, controls=tuning_controls(kind, profile))
-                   for model_id, profile in BASE_MODELS.items() for kind in profile.kinds]
+TRAINING_MODELS = [TrainingModel(model_id=model_id, name=profile.label, kind="adapter", modality="text",
+                                 image_size=None, controls=tuning_controls("adapter", profile))
+                   for model_id, profile in BASE_MODELS.items() if profile.architecture == "gpt2"]
 
 
 class EnableTraining(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    kind: Kind
-    base_model_id: ModelKey
+    kind: Kind = "adapter"
+    base_model_id: ModelKey = "gpt2-tiny"
 
 
 class HubCheckInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    kind: Kind
+    kind: Kind = "adapter"
     huggingface_model: HubModel
-    max_tokens: int = Field(default=64, ge=32, le=128)
+    max_tokens: int | None = Field(default=None, ge=32, le=128)
 
 
 class HubCompatibility(HubCheckInput):
@@ -339,6 +355,10 @@ class HubCompatibility(HubCheckInput):
     huggingface_revision: HubRevision
     parameter_count: int = Field(ge=1)
     download_bytes: int = Field(ge=1)
+    controls: list[TrainingControl]
+
+
+HUB_MAX_MIB = 10 * 1024
 
 
 class TrainingStatus(Backend):
@@ -347,8 +367,10 @@ class TrainingStatus(Backend):
     models: list[TrainingModel] = Field(default_factory=list)
     starting: bool = False
     managed: bool = False
+    busy: bool = False
     huggingface_downloads: bool = False
-    huggingface_max_mib: int = 256
+    huggingface_max_mib: int = HUB_MAX_MIB
+    dataset_max_bytes: int = MAX_DATASET_BYTES
     huggingface_controls: dict[Kind, list[TrainingControl]] = Field(default_factory=dict)
 
 
@@ -382,6 +404,6 @@ def hub_max_mib(settings: Mapping[str, str]) -> int:
     if settings.get("TRAINING_HF_DOWNLOADS", "1") != "1":
         return 0
     try:
-        return number(settings, "TRAINING_HF_MAX_MIB", 256, 1024)
+        return number(settings, "TRAINING_HF_MAX_MIB", HUB_MAX_MIB, HUB_MAX_MIB)
     except ValueError as error:
         raise TrainingError("hub_download_settings", str(error)) from None

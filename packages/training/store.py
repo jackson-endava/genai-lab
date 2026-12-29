@@ -1,6 +1,5 @@
 from asyncio import to_thread
 from datetime import datetime, timezone
-from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -12,7 +11,7 @@ from packages.observability.contracts import Problem
 from packages.observability.store import TraceStore
 from packages.training.artifacts import remove_artifact, verify_artifact
 from packages.training.contracts import Artifact, Backend, Comparison, ComparisonSummary, Job, JobDetail, JobEvent, JobInput, JobSpan, ModelCard, Recipe, Snapshot, TrainingError
-from packages.training.datasets import DatasetError, parse_dataset, read_dataset
+from packages.training.datasets import DatasetSplit, DatasetSummary, DatasetUpload, read_text_example
 
 
 JOBS = "SELECT r.*, j.claimed_at, j.comparison, j.problem FROM lab_training_jobs j JOIN lab_runs r USING (run_id) "
@@ -43,6 +42,15 @@ class TrainingStore:
     def __init__(self, traces: TraceStore):
         self.traces = traces
 
+    async def pending(self, connection=None) -> bool:
+        if connection is None:
+            async with await self.traces.connect() as session:
+                return await self.pending(session)
+        row = await (await connection.execute(
+            "SELECT 1 FROM lab_training_jobs JOIN lab_runs USING (run_id) WHERE status = 'running' LIMIT 1",
+        )).fetchone()
+        return row is not None
+
     async def backend(self, connection=None) -> Backend:
         if connection is None:
             async with await self.traces.connect() as session:
@@ -66,11 +74,12 @@ class TrainingStore:
             )
 
     async def enqueue(self, key: UUID, *, body: JobInput | None = None, artifact_id: UUID | None = None,
-                      retry_of: UUID | None = None, dataset_bytes: bytes | None = None) -> Job:
+                      retry_of: UUID | None = None, upload: DatasetUpload | None = None) -> Job:
         action = (body.model_dump(mode="json", exclude_none=True) if body is not None else
                   {"artifact_id": str(artifact_id)} if artifact_id is not None else {"retry_of": str(retry_of)})
-        if dataset_bytes is not None:
-            action["dataset_digest"] = sha256(dataset_bytes).hexdigest()
+        if upload is not None:
+            action["dataset_digest"] = upload.digest
+            action["dataset_mapping"] = upload.mapping.digest
         async with await self.traces.connect() as connection:
             await connection.execute("SELECT pg_advisory_xact_lock(72459041, hashtext(%s))", (str(key),))
             existing = await (await connection.execute(JOBS + "WHERE j.request_key = %s", (key,))).fetchone()
@@ -80,21 +89,29 @@ class TrainingStore:
                     raise TrainingError("idempotency_conflict", "This key was already used for another training request.", 409)
                 return public_job(existing)
             await connection.execute(TRAINING_QUEUE_LOCK)
+            if await self.pending(connection):
+                raise TrainingError("training_busy", "Wait for the current Model Lab job to finish before starting another.", 409)
             if body is not None:
                 recipe = Recipe.resolve(body)
-                try:
-                    if dataset_bytes is not None:
-                        raw = dataset_bytes
-                        _, summary = await to_thread(parse_dataset, raw, body.kind, recipe.profile.modality)
-                    elif recipe.profile.modality == "image":
-                        raise DatasetError("Upload an image dataset ZIP for the selected base.")
-                    else:
-                        _, summary, raw = read_dataset(body.kind)
-                except DatasetError as error:
-                    raise TrainingError("invalid_training_dataset", str(error), 422) from None
-                except (OSError, ValueError):
-                    raise TrainingError("invalid_training_dataset", "The bundled dataset or its split is invalid.", 422) from None
-                snapshot = Snapshot(operation="train", dataset=summary, recipe=recipe)
+                if recipe.huggingface_model and not recipe.huggingface_revision:
+                    raise TrainingError("hub_check_required", "Check the Hugging Face model and submit its confirmed revision before training.", 422)
+                plan = body.split or DatasetSplit()
+                if upload is not None:
+                    upload.source.replace(upload.destination)
+                    mapping = upload.mapping
+                    summary = DatasetSummary(name="uploaded-dataset", version=1, kind=body.kind, modality=recipe.profile.modality,
+                                             license=mapping.license or "Not specified", provenance="Local upload",
+                                             digest=upload.digest, upload_bytes=upload.size, mapping_digest=mapping.digest, split_digest=plan.digest,
+                                             base_examples=0, train_examples=0, validation_examples=0)
+                    raw = None
+                else:
+                    if plan.mode == "provided":
+                        raise TrainingError("invalid_training_dataset", "Use percentages with the bundled PII example or upload a dataset with named splits.", 422)
+                    try:
+                        summary, mapping, raw = read_text_example(plan)
+                    except (OSError, ValueError):
+                        raise TrainingError("invalid_training_dataset", "The bundled text example is invalid or unavailable.", 422) from None
+                snapshot = Snapshot(operation="train", dataset=summary, recipe=recipe, dataset_import=mapping, dataset_split=plan)
             else:
                 prior_id = retry_of
                 if artifact_id is not None:
@@ -111,6 +128,8 @@ class TrainingStore:
                     "device": None, "libraries": {}, "retry_of": retry_of,
                     **({"operation": "compare", "source_artifact_id": artifact_id} if artifact_id else {}),
                 })
+                if snapshot.operation == "train" and not snapshot.recipe.text_generation:
+                    raise TrainingError("incompatible_base_model", "This old recipe cannot be retrained. Select a causal text model for a new job.", 422)
                 if retry_of is not None and snapshot.source_artifact_id is not None:
                     await self.artifact(snapshot.source_artifact_id, connection)
                 raw = prior["dataset_bytes"]
@@ -251,7 +270,7 @@ class TrainingStore:
             await to_thread(remove_artifact, root / str(artifact_id))
             await connection.execute("UPDATE lab_training_artifacts SET deleted_at = clock_timestamp() WHERE artifact_id = %s", (artifact_id,))
 
-    async def claim(self, backend: Backend, connection: AsyncConnection) -> tuple[Job, bytes] | None:
+    async def claim(self, backend: Backend, connection: AsyncConnection) -> tuple[Job, bytes | None] | None:
         async with connection.transaction():
             row = await (await connection.execute(JOBS +
                 "WHERE r.status = 'running' AND j.claimed_at IS NULL ORDER BY j.position LIMIT 1 FOR UPDATE OF j SKIP LOCKED",
@@ -280,6 +299,11 @@ class TrainingStore:
             root = next((event.span_id for event in events if event.stage == "request"), uuid4())
             await self.finish(JobSpan(run_id=job.run_id, trace_id=job.trace_id, request_id=job.request_id, span_id=root,
                                       stage="request", status="failed", timestamp=now(), problem=problem))
+
+    async def pin_dataset(self, run_id: UUID, summary: DatasetSummary) -> None:
+        async with await self.traces.connect() as connection:
+            await connection.execute("UPDATE lab_runs SET config_snapshot = jsonb_set(config_snapshot, '{dataset}', %s) WHERE run_id = %s",
+                                     (json_payload(summary), run_id))
 
     async def pin_recipe(self, run_id: UUID, recipe: Recipe) -> None:
         async with await self.traces.connect() as connection:

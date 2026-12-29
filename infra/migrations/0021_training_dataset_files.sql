@@ -1,0 +1,1 @@
+ALTER TABLE lab_training_jobs ALTER COLUMN dataset_bytes DROP NOT NULL;
