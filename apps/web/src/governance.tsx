@@ -136,7 +136,7 @@ function GovernanceTrace({ refresh }: { refresh: number }) {
     {!loading && !error && !spans.length && <p className="quiet">{selection.id ? 'No policy events in this run.' : 'No run selected.'}</p>}
     </div>
     {spans.length > 0 && <div className="trace-table"><table>
-      <thead><tr><th scope="col">Stage</th><th scope="col">Status</th><th scope="col">Policy</th><th scope="col">Decision</th><th scope="col">Time</th></tr></thead>
+      <thead><tr><th scope="col">Stage</th><th scope="col">Status</th><th scope="col">Policy version</th><th scope="col">Decision</th><th scope="col">Duration</th></tr></thead>
       <tbody>{Object.entries(policyStages).map(([stage, label]) => {
         const span = spans.find(value => value.stage === stage);
         if (!span) return null;
@@ -188,6 +188,7 @@ function Report({ report }: { report: PolicyComparison }) {
 
 export function GovernanceStudio() {
   const [catalog, setCatalog] = useState<PolicyCatalog>();
+  const [catalogError, setCatalogError] = useState('');
   const [selectedId, setSelectedId] = useState(() => new URLSearchParams(window.location.search).get('version') ?? '');
   const [history, setHistory] = useState<{ version: string; reports: PolicyComparison[] }>();
   const [reportId, setReportId] = useState('');
@@ -213,7 +214,9 @@ export function GovernanceStudio() {
 
   useEffect(() => {
     const controller = new AbortController();
-    policyCatalog(controller.signal).then(setCatalog).catch(reason => { if (!controller.signal.aborted) setError(messageOf(reason)); });
+    policyCatalog(controller.signal).then(result => {
+      if (!controller.signal.aborted) { setCatalog(result); setCatalogError(''); }
+    }).catch(reason => { if (!controller.signal.aborted) setCatalogError(messageOf(reason)); });
     return () => controller.abort();
   }, [refresh]);
   useEffect(() => {
@@ -270,11 +273,11 @@ export function GovernanceStudio() {
   }
 
   return <div className="governance">
-    <header className="panel-heading page-heading"><div><h1><ShieldCheck size={22} /> Governance Studio</h1>
-      {active && <p className="quiet">Active v{active.version} / revision {active.revision}</p>}</div>
+    <header className="page-heading"><div><p className="eyebrow">Workbench</p><h1>Governance Studio</h1>
+      {active && <p className="quiet">Active policy v{active.version} / revision {active.revision}</p>}</div>
       <button className="icon-button" type="button" aria-label="Refresh policies" title="Refresh policies" disabled={Boolean(pending)}
-        onClick={() => { setError(''); setRefresh(value => value + 1); }}><RefreshCw size={16} /></button></header>
-    {error && <p className="alert evaluation-issue" role="alert"><CircleAlert size={16} aria-hidden="true" />{error}</p>}
+        onClick={() => { setError(''); setCatalogError(''); setRefresh(value => value + 1); }}><RefreshCw size={16} /></button></header>
+    {(error || catalogError) && <p className="alert evaluation-issue" role="alert"><CircleAlert size={16} aria-hidden="true" />{error || catalogError}</p>}
     {(pending || notice) && <p className="quiet policy-notice" role="status">{pending || notice}</p>}
     <GovernanceTrace refresh={refresh} />
     <div className="workspace policy-workspace">
@@ -285,15 +288,15 @@ export function GovernanceStudio() {
               if (chosen) { setDraft(chosen.rules.map(toDraft)); setNote(''); }
             }}>Use as draft</button>
           </div>
-          <label>Version<select value={currentId} disabled={!catalog || Boolean(pending)} onChange={event => {
+          <label>Policy version<select value={currentId} disabled={!catalog || Boolean(pending)} onChange={event => {
             setSelectedId(event.target.value); setApproval(''); setPreview(undefined); setNotice('');
           }}>
-            {!catalog && <option value="">No versions loaded</option>}
+            {!catalog && <option value="">{catalogError ? 'Policy versions unavailable' : 'Loading policy versions...'}</option>}
             {catalog?.versions.map(version => <option key={version.version_id} value={version.version_id}>
               v{version.version}{version.version_id === active?.version_id ? ' (active)' : ''} / {version.note}
             </option>)}
           </select></label>
-          {chosen && <details className="snapshot"><summary>{chosen.rules.length} saved rules</summary>
+          {chosen && <details className="snapshot"><summary>{chosen.rules.length} saved {chosen.rules.length === 1 ? 'rule' : 'rules'}</summary>
             <dl className="trace-fields">
               {chosen.rules.map(rule => <div className="document-metadata-pair" key={rule.key}><dt>{rule.key}</dt>
                 <dd>{rule.stage} / {detectorLabels[rule.detector]} / {actionLabels[rule.action]}
@@ -327,7 +330,7 @@ export function GovernanceStudio() {
       </div>
       <div className="policy-column">
         <section className="surface evaluation-section policy-section">
-          <div className="panel-heading"><h2>Decision preview</h2>{chosen && <span className="quiet">v{chosen.version}</span>}</div>
+          <div className="panel-heading"><h2>Decision preview</h2>{chosen && <span className="quiet">Selected v{chosen.version}</span>}</div>
           <form onSubmit={event => { event.preventDefault(); void act('Checking sample', async () => setPreview(await previewPolicy(currentId, stage, text))); }}>
             <label>Stage<select value={stage} disabled={Boolean(pending)} onChange={event => { setStage(event.target.value as PolicyStage); setPreview(undefined); }}>
               <option value="input">Input</option><option value="output">Output</option>
@@ -337,10 +340,12 @@ export function GovernanceStudio() {
             <div className="evaluation-actions"><button className="button compact" type="submit" disabled={!currentId || !text.trim() || Boolean(pending)}>
               <Play size={15} /> Check decision</button></div>
           </form>
-          {preview && <p className="policy-outcome">{preview.stage === 'input' ? 'Input' : 'Output'} / v{preview.policy.version}: <DecisionCell value={preview} /></p>}
+          {preview && preview.policy.version_id === currentId && <p className="policy-outcome" role="status">
+            {preview.stage === 'input' ? 'Input' : 'Output'} / v{preview.policy.version}: <DecisionCell value={preview} /></p>}
         </section>
         <section className="surface evaluation-section policy-section">
-          <div className="panel-heading"><h2><ClipboardCheck size={17} /> Regressions</h2>{chosen && <span className="quiet">v{active?.version} vs v{chosen.version}</span>}</div>
+          <div className="panel-heading"><h2><ClipboardCheck size={17} /> Policy comparison</h2>
+            {active && inactive && chosen && <span className="quiet">Active v{active.version} / Candidate v{chosen.version}</span>}</div>
           <form onSubmit={compare}>
             <label>Labeled cases (JSON)<textarea className="policy-json" required rows={6} maxLength={110000} spellCheck={false}
               value={dataset} onChange={event => setDataset(event.target.value)} /></label>

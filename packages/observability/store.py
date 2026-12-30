@@ -43,10 +43,14 @@ class TraceStore:
 
     @staticmethod
     async def apply_migrations(connection) -> None:
+        paths = sorted((ROOT / "infra/migrations").glob("[0-9][0-9][0-9][0-9]_*.sql"))
         await connection.execute("CREATE TABLE IF NOT EXISTS lab_migrations (version text PRIMARY KEY)")
-        for path in sorted((ROOT / "infra/migrations").glob("[0-9][0-9][0-9][0-9]_*.sql")):
-            result = await connection.execute("SELECT version FROM lab_migrations WHERE version = %s", (path.name,))
-            if await result.fetchone() is None:
+        result = await connection.execute("SELECT version FROM lab_migrations")
+        applied = {row["version"] for row in await result.fetchall()}
+        if applied - {path.name for path in paths}:
+            raise ValueError("PostgreSQL has a different migration history. Use an empty lab database or restore the matching migration files.")
+        for path in paths:
+            if path.name not in applied:
                 await connection.execute(path.read_text(encoding="utf-8"))
                 await connection.execute("INSERT INTO lab_migrations (version) VALUES (%s)", (path.name,))
 

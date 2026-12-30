@@ -110,7 +110,7 @@ function PromptEditor({ name, version, disabled, evaluate, evaluationLabel, onEv
 
   return <section className="surface" aria-label="New prompt version">
     <div className="panel-heading prompt-editor-heading">
-      <h2><FileCode size={17} /> Edit new version from v{version.version}</h2>
+      <h2><FileCode size={17} /> New version from v{version.version}</h2>
       <button className="button compact" type="button" onClick={loadExample}><BookOpen size={14} /> Load AWS example</button>
     </div>
     <form className="prompt-form" onSubmit={submit}>
@@ -131,7 +131,7 @@ function PromptEditor({ name, version, disabled, evaluate, evaluationLabel, onEv
         <button className="button prompt-primary" value="candidate" disabled={disabled || !note.trim() || !owner.trim()}><Save size={15} /> Save candidate</button>
         <label className="document-filter" title="Queue a comparison in the local worker when the candidate is saved or submitted.">
           <input type="checkbox" checked={evaluate} onChange={event => onEvaluate(event.target.checked)} /> Request evaluation</label>
-        <span className="quiet">Default dataset: <a className="span-link" href="/evaluations?view=datasets" title="Manage evaluation defaults">{evaluationLabel}</a></span>
+        <span className="quiet prompt-version-note">Default dataset: <a className="span-link" href="/evaluations?view=datasets" title="Manage evaluation defaults">{evaluationLabel}</a></span>
       </div>
     </form>
   </section>;
@@ -406,16 +406,19 @@ function PromptTrack({ name, startVersion, model, local, retrieval }: LabProps &
   const disabled = busy || loading || Boolean(loadError);
   return <>
     <div className="prompt-toolbar">
-      <span className="quiet">{active && detail ? `Active v${active.version} / ${detail.role} role` : loading ? 'Loading versions...' : 'Registry unavailable'}</span>
+      <span className="quiet" role="status">{loading ? 'Loading versions...' : loadError || !active || !detail ? 'Registry unavailable' :
+        `Active v${active.version} / ${detail.role === 'system' ? 'System' : 'User'} role`}</span>
       <button className="icon-button" type="button" title="Refresh versions" aria-label="Refresh versions" disabled={busy || loading} onClick={refresh}>
         <RefreshCw size={15} /></button>
     </div>
     {loadError && <Issue message={loadError} />}
     {actionError && <Issue message={actionError} />}
+    {!disabled && picked && active && selected?.version_id !== picked &&
+      <Issue message={`The requested version is not available in this prompt route. Showing active v${active.version}.`} />}
     {notice && <p className="quiet prompt-notice" role="status">{notice}</p>}
     {detail && active && selected && <div className="prompt-workspace">
       <aside className="surface prompt-versions" aria-label="Prompt versions">
-        <div className="panel-heading"><h2>Versions</h2></div>
+        <div className="panel-heading"><h2>Prompt versions</h2></div>
         <ul>{detail.versions.map(version => <li key={version.version_id}>
           <button type="button" aria-pressed={version.version_id === selected.version_id} disabled={busy}
             onClick={() => setPicked(version.version_id)}>

@@ -18,8 +18,10 @@ from apps.api.http import event_frame, event_stream, local_origin, problem
 from packages.observability.contracts import Problem
 from packages.training.contracts import (TRAINING_MODELS, Artifact, ArtifactExport, ConfirmArtifactAction, EnableTraining, HubCheckInput, HubCompatibility,
                                          Job, JobDetail, JobInput, ModelCard, OllamaTrainingBase, RenameArtifact, TrainingError, TrainingStatus, hub_controls, hub_max_mib)
-from packages.training.datasets import (FIXTURES, MAX_DATASET_BYTES, TEXT_EXAMPLE, DatasetError, DatasetImport, DatasetSplit, DatasetUpload, Kind, Modality,
-                                        dataset_directory, dataset_file, image_example, read_dataset, read_text_example)
+from packages.training.datasets import (FIXTURES, MAX_DATASET_BYTES, TEXT_EXAMPLE, DatasetCheck, DatasetError, DatasetImport, DatasetSplit, DatasetUpload,
+                                        Kind, Modality, dataset_directory, dataset_file, image_example, read_dataset, read_text_example)
+from packages.training.imports import MAX_JSON_SAMPLE_BYTES, validate_dataset_mapping
+from packages.training.inspection import inspect_dataset
 from packages.training.runtime import TrainingRuntime
 from packages.training.store import TrainingStore
 
@@ -43,7 +45,21 @@ def require_runtime(request: Request, response: Response) -> TrainingRuntime:
 Store = Annotated[TrainingStore, Depends(require_training)]
 Runtime = Annotated[TrainingRuntime, Depends(require_runtime)]
 ActionKey = Annotated[UUID, Header(alias="Idempotency-Key")]
+MappingQuery = Annotated[str | None, Query(max_length=8192)]
 router = APIRouter(prefix="/api", tags=["training"], dependencies=[Depends(local_origin)])
+
+
+def dataset_mapping(mapping: str | None, filename: str) -> DatasetImport:
+    try:
+        options = DatasetImport.model_validate_json(mapping) if mapping is not None else DatasetImport()
+    except ValidationError:
+        raise TrainingError("invalid_dataset_mapping", "Use valid dataset import settings.", 422) from None
+    options = options.for_file(filename).model_copy(update={"schema_version": 2})
+    try:
+        validate_dataset_mapping(options)
+    except DatasetError as error:
+        raise TrainingError("invalid_dataset_mapping", str(error), 422) from None
+    return options
 
 
 @router.get("/training/status", response_model=TrainingStatus)
@@ -75,6 +91,32 @@ def text_example(download: bool = False):
     if download:
         headers["Content-Disposition"] = f'attachment; filename="{TEXT_EXAMPLE}"'
     return Response(raw, media_type="application/json", headers=headers)
+
+
+@router.post("/training/datasets/check", response_model=DatasetCheck, openapi_extra={"requestBody": {
+    "required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
+}})
+async def check_dataset(request: Request, response: Response, filename: Annotated[str, Query(max_length=255)] = "",
+                        mapping: MappingQuery = None, partial: bool = False):
+    options = dataset_mapping(mapping, filename)
+    if options.format not in {"auto", "json", "jsonl"}:
+        raise TrainingError("dataset_check_format", "Choose a JSON or JSON Lines file to preview.", 422)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/octet-stream":
+        raise TrainingError("training_upload_type", "Send the dataset sample as binary bytes.", 415)
+    sample = bytearray()
+    try:
+        async for part in request.stream():
+            if len(sample) + len(part) > MAX_JSON_SAMPLE_BYTES:
+                raise TrainingError("dataset_sample_size", "The JSON preview is limited to the first 512 KiB.", 413)
+            sample.extend(part)
+        if not sample:
+            raise DatasetError("Choose a nonempty JSON dataset.")
+        response.headers["Cache-Control"] = "no-store"
+        return await asyncio.to_thread(inspect_dataset, bytes(sample), options, partial)
+    except ClientDisconnect:
+        raise TrainingError("training_upload_interrupted", "The dataset sample was interrupted. Try again.", 400) from None
+    except DatasetError as error:
+        raise TrainingError("invalid_training_dataset", str(error), 422) from None
 
 
 @router.get("/training/datasets/{kind}/example", response_class=Response)
@@ -123,16 +165,12 @@ async def enqueue(body: JobInput, runtime: Runtime, idempotency_key: ActionKey):
     "required": True, "content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}},
 }})
 async def upload(request: Request, runtime: Runtime, idempotency_key: ActionKey, settings: Annotated[str, Query(max_length=1024)],
-                 filename: Annotated[str, Query(max_length=255)] = "", mapping: Annotated[str | None, Query(max_length=2500)] = None):
+                 filename: Annotated[str, Query(max_length=255)] = "", mapping: MappingQuery = None):
     try:
         recipe = JobInput.model_validate_json(settings)
     except ValidationError:
         raise TrainingError("invalid_training_request", "Use valid training settings for the selected base model.", 422) from None
-    try:
-        options = DatasetImport.model_validate_json(mapping) if mapping is not None else DatasetImport()
-        options = options.for_file(filename)
-    except ValidationError:
-        raise TrainingError("invalid_dataset_mapping", "Use valid dataset import settings.", 422) from None
+    options = dataset_mapping(mapping, filename)
     if options.format == "image-zip":
         raise TrainingError("invalid_training_dataset", "Model Lab trains text only. Choose JSON, JSON Lines, CSV, TSV, or Parquet.", 422)
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/octet-stream":

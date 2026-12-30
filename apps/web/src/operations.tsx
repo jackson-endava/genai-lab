@@ -190,28 +190,36 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
   const [selected, setSelected] = useState(params.get('run') ?? '');
   const [lookup, setLookup] = useState(selected);
   const [detail, setDetail] = useState<Detail>();
-  const [compareId, setCompareId] = useState('');
+  const [compareId, setCompareId] = useState<string>();
   const [compared, setCompared] = useState<Detail>();
   const [eventId, setEventId] = useState<number>();
   const [revision, setRevision] = useState(0);
   const [listError, setListError] = useState('');
   const [traceError, setTraceError] = useState('');
   const [compareError, setCompareError] = useState('');
-  const [status, setStatus] = useState<OperationsStatus>();
+  const [status, setStatus] = useState<OperationsStatus | null>();
 
   useEffect(() => {
     const abort = new AbortController();
     operationsStatus(abort.signal).then(value => {
       if (!abort.signal.aborted) setStatus(value);
-    }).catch(() => { if (!abort.signal.aborted) setStatus(undefined); });
+    }).catch(() => { if (!abort.signal.aborted) setStatus(null); });
     return () => abort.abort();
   }, [revision]);
 
   function open(id: string) {
-    setSelected(id); setLookup(id); setEventId(undefined); setCompareId('');
+    setSelected(id); setLookup(id); setEventId(undefined); setCompareId(undefined);
     const query = new URLSearchParams({ run: id });
     if (documentId) query.set('document', documentId);
     window.history.replaceState(null, '', `/operations?${query}`);
+  }
+
+  function filterDocument(id: string) {
+    setDocumentId(id);
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set('document', id);
+    else url.searchParams.delete('document');
+    window.history.replaceState(window.history.state, '', url);
   }
 
   useEffect(() => {
@@ -245,7 +253,7 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
   }, [selected, revision]);
 
   const trace = detail?.run.run_id === selected ? detail : undefined;
-  const comparison = compareId || trace?.replay_of || '';
+  const comparison = compareId ?? trace?.replay_of ?? '';
   useEffect(() => {
     if (!comparison) return;
     const abort = new AbortController();
@@ -257,6 +265,7 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
 
   const other = compared?.run.run_id === comparison ? compared : undefined;
   const selectedEvent = trace?.events.find(event => event.sequence === eventId);
+  const statusPlaceholder = status === undefined ? 'Checking...' : 'Unavailable';
   return <>
     <header className="page-heading"><div><p className="eyebrow">Workbench</p><h1>Operations</h1></div>
       <div className="evaluation-actions"><a className="button compact" href="/operations/infrastructure"><Server size={15} /> Service health</a>
@@ -264,12 +273,12 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
           onClick={() => { setRevision(value => value + 1); onRefresh(); }}><RefreshCw size={16} /></button></div></header>
     {params.get('reset') === 'complete' && <p className="quiet prompt-notice" role="status">Lab data deleted. Bundled defaults restored.</p>}
     <dl className="evaluation-metrics operations-metrics" aria-label="Worker and API status">
-      <div><dt>Document worker</dt><dd>{status ? status.document_worker.ready ? 'Ready' : status.workflow_worker_on_demand ? 'On demand' : 'Not ready' : 'Unavailable'}</dd></div>
-      <div><dt>Evaluation worker</dt><dd>{status ? status.document_worker.ready ? status.document_worker.evaluations_configured ? 'Configured' : 'Needs local model'
-        : status.workflow_worker_on_demand ? 'On demand' : 'Not ready' : 'Unavailable'}</dd></div>
-      <div><dt>Training worker</dt><dd>{status ? status.training_ready ? 'Ready' : 'Not ready' : 'Unavailable'}</dd></div>
-      <div><dt>API CPU time</dt><dd>{status ? `${status.api_cpu_seconds.toFixed(2)} s` : 'Unavailable'}</dd></div>
-      <div><dt>API peak RSS</dt><dd>{status?.api_peak_rss_bytes == null ? 'Unavailable' : `${(status.api_peak_rss_bytes / 1048576).toFixed(1)} MiB`}</dd></div>
+      <div><dt>Document worker</dt><dd>{status ? status.document_worker.ready ? 'Ready' : status.workflow_worker_on_demand ? 'On demand' : 'Not ready' : statusPlaceholder}</dd></div>
+      <div><dt>Evaluation worker</dt><dd>{status ? status.document_worker.ready ? status.document_worker.evaluations_configured ? 'Ready' : 'Needs local model'
+        : status.workflow_worker_on_demand ? 'On demand' : 'Not ready' : statusPlaceholder}</dd></div>
+      <div><dt>Training worker</dt><dd>{status ? status.training_ready ? 'Ready' : 'Not ready' : statusPlaceholder}</dd></div>
+      <div><dt>API CPU time</dt><dd>{status ? `${status.api_cpu_seconds.toFixed(2)} s` : statusPlaceholder}</dd></div>
+      <div><dt>API peak memory (RSS)</dt><dd>{status?.api_peak_rss_bytes == null ? statusPlaceholder : `${(status.api_peak_rss_bytes / 1048576).toFixed(1)} MiB`}</dd></div>
     </dl>
     <ResetLab />
     <div className="workspace operations-workspace">
@@ -279,12 +288,12 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
           <label>Workflow<select value={kind} onChange={event => setKind(event.target.value as Kind | '')}>
             <option value="">All workflows</option>{Object.entries(kinds).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
           </select></label>
-          {documentId && <div className="evaluation-actions"><span className="quiet">Document / {documentId.slice(0, 8)}</span>
-            <button type="button" className="button compact" onClick={() => setDocumentId('')}>Clear filter</button></div>}
+          {documentId && <div className="evaluation-actions"><span className="quiet" title={documentId}>Document filter: {documentId.slice(0, 8)}</span>
+            <button type="button" className="button compact" onClick={() => filterDocument('')}>Clear document filter</button></div>}
           <form className="trace-lookup" onSubmit={event => { event.preventDefault(); if (isUuid(lookup.trim())) open(lookup.trim()); }}>
             <label htmlFor="operations-run" className="sr-only">Run ID</label>
             <input id="operations-run" placeholder="Run ID" value={lookup} maxLength={36} onChange={event => setLookup(event.target.value)} />
-            <button className="button compact" type="submit" disabled={!isUuid(lookup.trim())}><Search size={15} /> Open</button>
+            <button className="button compact" type="submit" disabled={!isUuid(lookup.trim())}><Search size={15} /> Open run</button>
           </form>
           {listError && <OpsIssue text={listError} />}
           {!listError && !runs?.length && <p className="quiet" role="status">{runs ? 'No matching runs.' : 'Loading runs...'}</p>}
@@ -311,7 +320,7 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
             onClick={() => open((trace.replay_of || trace.retry_of)!)}>{trace.replay_of ? 'Open replay source' : 'Open previous attempt'}</button></div>}
           {trace.document_ids.length > 0 && <div className="evaluation-actions" aria-label="Filter runs by document">
             {trace.document_ids.map(id => <button key={id} type="button" className="button compact" title={id}
-              aria-pressed={documentId === id} onClick={() => setDocumentId(id)}>Document / {id.slice(0, 8)}</button>)}</div>}
+              aria-pressed={documentId === id} onClick={() => filterDocument(id)}>Document / {id.slice(0, 8)}</button>)}</div>}
           <details className="snapshot" open><summary>Recorded settings</summary><Values values={trace.fields} /></details>
           {trace.replay_available && <ReplayForm key={trace.run.run_id} runId={trace.run.run_id} onOpen={id => {
             open(id); setRevision(value => value + 1);
@@ -323,7 +332,7 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
             </tbody></table></div></section>}
           {trace.events.length > 0 && <section className="operations-block" aria-label="Workflow stages"><h3>Workflow stages</h3>
             {trace.older_events && <p className="quiet">Showing the latest 200 events.</p>}
-            <div className="trace-table operations-events"><table><thead><tr><th scope="col">Stage</th><th scope="col">State</th><th scope="col">Time</th>
+            <div className="trace-table operations-events"><table><thead><tr><th scope="col">Stage</th><th scope="col">Status</th><th scope="col">Event time</th>
               <th scope="col">Duration</th></tr></thead><tbody>{trace.events.map(event => <tr key={event.sequence}>
                 <th scope="row"><button type="button" className="button compact" aria-pressed={event.sequence === eventId}
                   onClick={() => setEventId(event.sequence)}>{label(event.stage)}</button></th>
@@ -335,13 +344,14 @@ export function Operations({ onRefresh }: { onRefresh: () => void }) {
                 ...(selectedEvent.problem_code ? { problem_code: selectedEvent.problem_code } : {}) }} /></div>}
           </section>}
           <label>Compare with<select value={comparison} onChange={event => setCompareId(event.target.value)}>
-            <option value="">Select a run</option>
+            <option value="">No comparison</option>
             {trace.replay_of && !runs?.some(run => run.run_id === trace.replay_of) && <option value={trace.replay_of}>Replay source</option>}
             {runs?.filter(run => run.kind === trace.run.kind && run.run_id !== selected).map(run => <option value={run.run_id} key={run.run_id}>
               {recorded(run.recorded_at)} / {run.run_id.slice(0, 8)}
             </option>)}
           </select></label>
-          {compareError && <OpsIssue text={compareError} />}
+          {comparison && compareError && <OpsIssue text={compareError} />}
+          {comparison && !compareError && !other && <p className="quiet" role="status">Loading comparison run...</p>}
           {other && <Compare before={other} after={trace} />}
         </div>}
       </section>

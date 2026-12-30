@@ -9,12 +9,15 @@ Finish [Phase 05](../05-prompt-lifecycle/README.md). Use the existing Ubuntu dep
 Run from the root (next to the [Makefile](../../Makefile)):
 
 ```bash
-make up migrate
+make up
+make migrate
 ```
 
-Restart `make api` and `make web` in separate terminals. The API starts the shared worker on demand unless `WORKFLOW_WORKER_MODE=manual` is set or an existing `make worker` holds the lease. The [fixture migration](../../infra/migrations/0015_current_learning_fixtures.sql) seeds the bundled Chat and RAG defaults on a clean setup. On upgrade it replaces old bundled versions and removes their comparison reports; user-created datasets, custom defaults, and prompt versions remain. The [defaults migration](../../infra/migrations/0010_evaluation_defaults.sql) pins the selected version to each new evaluation request.
+Restart `make api` and `make web` in separate terminals. The API starts the shared worker on demand unless `WORKFLOW_WORKER_MODE=manual` is set or an existing `make worker` holds the lease. The [seed migration](../../infra/migrations/0002_seed_defaults.sql) creates the bundled Chat and RAG datasets and route defaults on a fresh setup. A trigger in the [baseline schema](../../infra/migrations/0001_baseline.sql) pins the selected dataset version to each new prompt evaluation request.
 
 In **Evaluation Studio > Runs**, check the worker status. New comparisons start with the compatible model selected in Models or the configured default. For this exercise, choose an installed Ollama generator or **Worker default**. Jobs and pair checkpoints survive worker interruptions. In manual mode, start `make worker` with the same project settings. The run views retry after a temporary API error without requiring a manual refresh.
+
+The **baseline** is the version you compare against; the **candidate** is the proposed change. Both use the same cases and generation settings. Start with the bundled dataset so you can inspect a result before writing your own checks.
 
 ## Choose How to Compare
 
@@ -24,7 +27,7 @@ In **Evaluation Studio > Runs**, check the worker status. New comparisons start 
 | **Datasets** and **Set as Chat/RAG default** | You need custom questions, expected outcomes, or a recurring document scope. | Registration creates a new version. Changing the default affects future requests, not queued comparisons. |
 | **New comparison** | You want to choose the dataset, generator, and exact prompt versions yourself. | At least one prompt role must differ. For RAG, both arms of a case use the same retrieved evidence. |
 | **Frozen configuration** and **Workflow history** | You need to reproduce the comparison inputs or diagnose a failure. | Check the pinned model digest, policy revision, settings, and RAG index versions, then inspect each stage. |
-| Case results, export, and **Review prompt** | You want to distinguish scored failures from runner errors and decide what to ship. | A regression is a baseline pass followed by a candidate failure. A failed arm is an execution error. Export or review does not change the active prompt. |
+| **Case comparison**, export, and **Review prompt** | You want to distinguish scored failures from runner errors and decide whether to promote. | **Regressions** shows cases the baseline passed and the candidate failed. **Execution errors** shows pairs where an arm could not complete. Export or review does not change the active prompt. |
 | **Retry** | A dependency is healthy again and the pinned inputs are still valid. | Retry keeps the pinned inputs when available. Start a new comparison rather than asking retry to switch to a different index or model. |
 
 ## Limits and Defaults
@@ -41,7 +44,7 @@ In **Evaluation Studio > Runs**, check the worker status. New comparisons start 
 3. In [Evaluation Studio](http://127.0.0.1:5173/evaluations), download **JSON** or **CSV**. **Review prompt** returns to the candidate in Prompt Lab. Approve and promote, reject, or roll back there as separate explicit actions. Verify the evaluation itself did not change the active prompt. To opt out, clear **Request evaluation** before saving or submitting another candidate.
 4. For the bundled RAG default, index exactly one unmodified copy of the [Bedrock study note](../../examples/bedrock-study-note.md) in Knowledge Base. Save a **Document selection** candidate to trigger `bedrock-rag`. It checks a supported vector-store answer and a price question that should abstain. Each pair uses the same retrieved evidence; inspect **Shared retrieval evidence** and open the citations. Missing or duplicate fixture copies fail setup rather than searching your other documents. After fixing the problem, use **Retry**.
 5. To register your own labels, open **Datasets**, upload a cases JSON file, and review **JSON preview**. **Download sample JSON** gives you an editable file; **Load sample cases** previews it directly. The same custom name creates a new version. New document datasets default to **All indexed documents**; select one indexed document to save a narrower scope. Use **Set as Chat default** or **Set as RAG default** on the desired version. Prompt Lab displays that choice, and new evaluation requests pin it without changing older requests.
-6. In **Runs > New comparison**, choose a dataset version. Chat compares two **System** versions. Document selection compares **RAG/User** versions and optionally adds a saved **System** version to either arm without replacing the built-in grounding rules. You can compare just the System prompts by keeping the RAG/User versions the same. **Evaluation document scope** starts at **All indexed documents** for manual comparisons; pick one document to narrow it. Automatic comparisons use the selected default dataset's saved scope. Repeats per case (1-3) show observed variation. Private document replies are scored but not persisted or exported as text.
+6. In **Runs > New comparison**, choose a **Dataset version** by name and version number, choose the two prompt versions, then click **Queue comparison**. Chat compares two **System** versions. Document selection compares **RAG/User** versions and can also use a saved **System** version in either arm. To isolate a System change, keep both RAG/User versions the same. For a manual run, use **Evaluation document scope** to narrow **All indexed documents** to one source. Automatic runs use the saved scope of the route's default dataset. Repeats per case (1-3) show observed variation. Private document replies are scored but not persisted or exported as text.
 
 ## Use in Chat and Traces
 

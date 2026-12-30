@@ -17,7 +17,7 @@ ROOT_FILES = {"README.md", "PHASES.md", "WORKFLOWS.md", "IMPLEMENTATION_STATUS.m
               ".env.example", "Makefile", "package.json"}
 DOCS = tuple(map(PurePosixPath, ("docs", "phases", "examples")))
 SOURCE = tuple(map(PurePosixPath, ("apps/api", "apps/web/src", "apps/worker", "infra", "packages", "scripts")))
-FIXTURES = {PurePosixPath("training/datasets", name) for name in ("aws-format-v1.json", "aws-topics-v1.json")}
+FIXTURES = {PurePosixPath("training/datasets", name) for name in ("aws-format-v1.json", "aws-topics-v1.json", "pii-detection-v1.json")}
 SOURCE_SUFFIXES = {".py", ".ts", ".tsx", ".sql", ".yaml"}
 LINK_ATTRS = 'target="_blank" rel="noopener noreferrer"'
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",

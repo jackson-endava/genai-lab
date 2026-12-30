@@ -56,15 +56,20 @@ sudo apt install python3 python3-venv
 	```
 
 	For another model, copy its exact tag from `ollama list`. For a custom Ollama port, use its actual loopback HTTP URL without an `/api` or `/v1` suffix. Leave remote API, embedding model, and reranker model names blank for this phase. Exported shell variables with the same names override `.env`. Do not commit `.env`.
-4. Run `make up` to pull the pinned images if needed, start the databases, and wait for their readiness probes. Run `make health`: expect three healthy stores and an available model. The command exits nonzero if any check fails. The store and model checks can run while Node.js or the Python venv tooling is still pending, but Phase 01 requires a successful bootstrap to finish.
-5. Run `make down`, then `make up` and `make health` again. The same Compose project reuses its named volumes; readiness should return without recreating the stored data.
+4. Run `make up` to pull the pinned images if needed, start the stores, and wait for their readiness probes. Run `make health`: expect `OK` for PostgreSQL, Qdrant, Redis, and the configured Ollama tag. A `NOT READY` line identifies the failing dependency and makes the command exit nonzero. The store and model checks can run while Node.js or the Python venv tooling is still pending, but Phase 01 requires a successful bootstrap to finish.
+5. On a lab you can safely stop, run `make down`, then `make up` and `make health` again. The same Compose project reuses its named volumes; readiness should return without recreating the stored data. Use just `make health` to check a running lab without stopping anything.
 6. When finished, run `make down` to stop the stores and keep their volumes. This does not stop native Ollama.
 
 Use `make bootstrap` after installing prerequisites, `make up` to start or restore the stores, and `make health` to diagnose them without changing anything. Use `make down` for a normal stop, not to reset the lab.
 
-**Troubleshooting:** If the stores report healthy but `make health` prints `NOT READY Ollama: set LOCAL_MODEL_NAME and LOCAL_MODEL_BASE_URL in .env.`, one or both settings are empty. Set both values in the root `.env`, confirm Ollama is running and the tag appears in `ollama list`, then rerun `make health`. Keep `.env` private, and do not delete data just to resolve an authentication mismatch.
+## Troubleshooting
 
-**Exit checklist:**
+- **Docker is unreachable:** Run `docker info` from the same Ubuntu shell as Make. In WSL, use either Docker Engine in Ubuntu or Docker Desktop with integration enabled for your distribution. You do not need both.
+- **The stores are healthy but Ollama is not ready:** Check that both `LOCAL_MODEL_NAME` and `LOCAL_MODEL_BASE_URL` are set in the root `.env`, Ollama is running, and the exact tag appears in `ollama list`. Then rerun `make health`.
+- **PostgreSQL reports an authentication error:** Use the credentials for the existing volume. Editing `.env` does not change an initialized login, and `make down` does not remove the volume. Keep `.env` private.
+- **The workbench URL does not open yet:** This phase does not start the API or web server. Continue to [Phase 02 setup](../02-local-inference-and-ui/README.md#install-and-configure). Once those processes are running, **Operations > Infrastructure > Refresh status** checks the application's view of its dependencies. **Status unavailable** means the UI could not read the health endpoint, which is different from a dependency reporting **Not ready**.
+
+## Exit Checklist
 
 - [x] Implement the prerequisite checks, idempotent configuration, and start/health/stop commands.
 - [x] Verify real store readiness and persistence, and that Ollama reports the installed tag and rejects an absent tag.

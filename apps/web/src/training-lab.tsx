@@ -1,11 +1,11 @@
-import { Activity, BookOpen, CircleAlert, ClipboardCheck, ClipboardList, Cpu, Download, FlaskConical, Play, Power, RefreshCw, RotateCcw, Save, SearchCheck, Square, Trash2, X } from 'lucide-react';
+import { Activity, BookOpen, CircleAlert, ClipboardCheck, ClipboardList, Cpu, Download, FlaskConical, Play, Plus, Power, RefreshCw, RotateCcw, Save, SearchCheck, Square, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { messageOf } from './api';
 import { clock, duration, TraceStages, TraceState } from './trace';
 import type { TraceView } from './trace';
-import { artifactDownload, artifactName, artifactStatus, changeTrainingArtifact, checkHubModel, enableTraining, renameTrainingArtifact, stopTraining, submitTraining, trainingArtifacts, trainingDetail, trainingEvents, trainingJobs, trainingModelCard, trainingStatus } from './training-api';
-import type { Artifact, Comparison, Dataset, DatasetFormat, DatasetImport, DatasetSplit, HubCompatibility, JobInput, Loss, ModelCard, Setting, TrainingDetail, TrainingJob, TrainingStage, TrainingStatus } from './training-api';
+import { artifactDownload, artifactName, artifactStatus, changeTrainingArtifact, checkHubModel, checkTrainingDataset, enableTraining, renameTrainingArtifact, stopTraining, submitTraining, trainingArtifacts, trainingDetail, trainingEvents, trainingJobs, trainingModelCard, trainingStatus } from './training-api';
+import type { Artifact, Comparison, Dataset, DatasetCheck, DatasetFormat, DatasetImport, DatasetSplit, DatasetTextMode, HubCompatibility, JobInput, Loss, ModelCard, Setting, TrainingDetail, TrainingJob, TrainingStage, TrainingStatus } from './training-api';
 
 const stages: Record<TrainingStage, string> = {
   request: 'Request', validate: 'Validate', base: 'Base model', train: 'Fine-tune', compare: 'Compare', register: 'Register',
@@ -13,6 +13,7 @@ const stages: Record<TrainingStage, string> = {
 const series: Record<Loss['series'], string> = { pretrain: 'Base training', baseline: 'Frozen-encoder baseline', candidate: 'Fine-tuning' };
 const colors: Record<Loss['series'], string> = { pretrain: '#357e6c', baseline: '#5a6ca8', candidate: '#a35b2c' };
 const datasetFormats: Record<DatasetFormat, string> = { auto: 'Auto-detect', json: 'JSON', jsonl: 'JSON Lines', csv: 'CSV', tsv: 'TSV', parquet: 'Parquet' };
+const defaultMapping: DatasetImport = { format: 'auto' };
 const defaultPercentages = { train: '80', validation: '10', test: '10' };
 const splitLabels = { train: 'Training', validation: 'Validation', test: 'Test' };
 const splitNames = Object.keys(splitLabels) as (keyof typeof splitLabels)[];
@@ -35,27 +36,134 @@ function DatasetFields({ dataset }: { dataset: Dataset }) {
     <dt>SHA-256</dt><dd>{dataset.digest}</dd></>;
 }
 
-function DatasetMappingFields({ mapping, provided, disabled, onChange }: { mapping: DatasetImport; provided: boolean; disabled: boolean;
-  onChange: (value: DatasetImport) => void }) {
-  const fields: [Exclude<keyof DatasetImport, 'format'>, string, string][] = [
-    ['input_field', 'Input field', '/messages/0/content'], ['target_field', 'Target field', 'target'], ['license', 'Dataset license', 'Optional'],
-  ];
+function datasetFormat(file: File, format: DatasetFormat) {
+  if (format !== 'auto') return format;
+  const extension = file.name.split('.').at(-1)?.toLowerCase();
+  if (extension === 'ndjson') return 'jsonl';
+  return extension && ['json', 'jsonl', 'csv', 'tsv', 'parquet'].includes(extension) ? extension as DatasetFormat : 'auto';
+}
+
+function pairedFields(mapping: DatasetImport) {
+  return !mapping.text_mode || mapping.text_mode === 'paired';
+}
+
+function fieldPathParts(path: string) {
+  return path.startsWith('/') ? path.slice(1).split('/').map(part => part.replaceAll('~1', '/').replaceAll('~0', '~')) : [path];
+}
+
+function fieldPathsOverlap(first: string, second: string) {
+  if (!first || !second) return false;
+  const left = fieldPathParts(first);
+  const right = fieldPathParts(second);
+  return left.slice(0, right.length).every((part, index) => part === right[index]);
+}
+
+function fieldMappingProblem(mapping: DatasetImport) {
+  if (!pairedFields(mapping)) return '';
+  const inputs = mapping.input_fields ?? [mapping.input_field ?? ''];
+  const contexts = mapping.context_fields ?? [mapping.context_field ?? ''];
+  if (mapping.input_fields?.some(path => !path) || mapping.context_fields?.some(path => !path)) {
+    return 'Fill or remove the empty field selections.';
+  }
+  const paths = [...inputs, ...contexts, mapping.target_field ?? ''];
+  return paths.some((path, index) => paths.slice(0, index).some(other => fieldPathsOverlap(path, other))) ?
+    'Input, context, and target fields must be distinct. Do not select a field and one of its parent paths.' : '';
+}
+
+function DatasetFieldList({ group, values, fields, reserved, disabled, onChange }: { group: 'input' | 'context'; values: string[];
+  fields: string[]; reserved: string[]; disabled: boolean; onChange: (values: string[]) => void }) {
+  const choiceId = useId();
+  const label = group === 'input' ? 'Input' : 'Context';
+  return <fieldset className="training-field-list">
+    <legend>{label} fields{group === 'context' ? ' (optional)' : ''}</legend>
+    {values.map((value, index) => {
+      const listId = `${choiceId}-${index}`;
+      const otherPaths = [...reserved, ...values.filter((_, position) => position !== index)];
+      return <div className="training-field-row" key={index}>
+        <input aria-label={`${label} field ${index + 1}`} list={listId} spellCheck={false} value={value} maxLength={256}
+          placeholder={values.length > 1 ? '/field' : group === 'input' ? 'Auto-detect' : '/context'} disabled={disabled}
+          onChange={event => onChange(values.map((path, position) => position === index ? event.target.value : path))} />
+        <datalist id={listId}>{fields.filter(path => !otherPaths.some(other => fieldPathsOverlap(path, other)))
+          .map(path => <option key={path} value={path} />)}</datalist>
+        {values.length > 1 && <button type="button" className="icon-button" disabled={disabled}
+          aria-label={`Remove ${group} field ${index + 1}`} title={`Remove ${group} field ${index + 1}`}
+          onClick={() => onChange(values.filter((_, position) => position !== index))}><X size={15} /></button>}
+      </div>;
+    })}
+    <button className="button compact" type="button" disabled={disabled || values.length >= 8 || values.some(path => !path)}
+      onClick={() => onChange([...values, ''])}><Plus size={14} /> Add {group} field</button>
+  </fieldset>;
+}
+
+function DatasetMappingFields({ file, mapping, provided, disabled, checking, checked, error, onCheck, onChange }: {
+  file: File; mapping: DatasetImport; provided: boolean; disabled: boolean; checking: boolean; checked?: DatasetCheck; error: string;
+  onCheck: () => void; onChange: (value: DatasetImport) => void;
+}) {
+  const fieldChoices = useId();
+  const collectionChoices = useId();
+  const targetChoices = useId();
+  const format = datasetFormat(file, mapping.format);
+  const json = format === 'auto' || format === 'json' || format === 'jsonl';
+  const paired = pairedFields(mapping);
+  const inputs = mapping.input_fields ?? [mapping.input_field ?? ''];
+  const contexts = mapping.context_fields ?? [mapping.context_field ?? ''];
+  const target = mapping.target_field ?? '';
+  const foundFields = checked?.fields ?? [];
+  const fieldProblem = fieldMappingProblem(mapping);
+  type Field = 'input_field' | 'target_field' | 'split_field' | 'train_rows' | 'validation_rows' | 'test_rows' | 'license';
+  const fields: [Field, string, string][] = paired ? [['target_field', 'Target field', '/answer']]
+    : [mapping.text_mode === 'messages' ? ['input_field', 'Messages field', '/messages'] : ['input_field', 'Text field (optional)', 'Whole record']];
   if (provided) fields.push(['split_field', 'Split field', 'split']);
-  if (['auto', 'json'].includes(mapping.format)) fields.push(
-    ['train_rows', 'Training records path', '/data/train'], ['validation_rows', 'Validation records path', '/data/validation'],
+  if (format === 'auto' || format === 'json') fields.push(
+    ['train_rows', 'Training records path', '/data/records'], ['validation_rows', 'Validation records path', '/data/validation'],
     ['test_rows', 'Test records path', '/data/test'],
   );
-  return <details className="evaluation-disclosure">
+  fields.push(['license', 'Dataset license', 'Optional']);
+  const current = checked?.mapping === mapping ? checked : undefined;
+  return <details className="evaluation-disclosure training-dataset-fields" open>
     <summary>Dataset format and fields</summary>
     <div className="prompt-pair">
-      <label>File format<select value={mapping.format} disabled={disabled} onChange={event => {
-        onChange({ ...mapping, format: event.target.value as DatasetFormat, train_rows: undefined, validation_rows: undefined, test_rows: undefined });
+      <label>File format<select value={mapping.format} disabled={disabled || checking} onChange={event => {
+        onChange({ ...defaultMapping, format: event.target.value as DatasetFormat, license: mapping.license });
       }}>{Object.entries(datasetFormats).map(([format, label]) => <option key={format} value={format}>{label}</option>)}</select></label>
+      {json && <label>Dataset mode<select value={mapping.text_mode ?? ''} disabled={disabled || checking} onChange={event => {
+        onChange({ ...mapping, text_mode: (event.target.value as DatasetTextMode) || undefined,
+          input_field: undefined, target_field: undefined, context_field: undefined, input_fields: undefined, context_fields: undefined });
+      }}><option value="">Detect from sample</option><option value="paired">Input and target</option>
+        <option value="messages">Chat messages</option><option value="continuation">Text continuation</option></select></label>}
+      <datalist id={fieldChoices}>{foundFields.map(path => <option key={path} value={path} />)}</datalist>
+      <datalist id={targetChoices}>{foundFields.filter(path => ![...inputs, ...contexts].some(other => fieldPathsOverlap(path, other)))
+        .map(path => <option key={path} value={path} />)}</datalist>
+      <datalist id={collectionChoices}><option value="$">Root collection</option>
+        {checked?.record_paths.filter(Boolean).map(path => <option key={path} value={path} />)}</datalist>
       {fields.map(([name, label, placeholder]) => <label key={name}>{label}
-        <input value={mapping[name] ?? ''} maxLength={name === 'license' ? 80 : 256} placeholder={placeholder} disabled={disabled}
-          spellCheck={false} onChange={event => onChange({ ...mapping, [name]: event.target.value || undefined })} />
+        <input value={name.endsWith('_rows') && mapping[name] === '' ? '$' : mapping[name] ?? ''} maxLength={name === 'license' ? 80 : 256}
+          list={name === 'target_field' ? targetChoices : name.endsWith('_rows') ? collectionChoices : name.endsWith('_field') ? fieldChoices : undefined}
+          placeholder={placeholder} disabled={disabled || checking} spellCheck={false}
+          onChange={event => onChange({ ...mapping, [name]: name.endsWith('_rows') && event.target.value === '$' ? '' : event.target.value || undefined })} />
       </label>)}
     </div>
+    {paired && <div className="prompt-pair">
+      <DatasetFieldList group="input" values={inputs} fields={foundFields} reserved={[...contexts, target]} disabled={disabled || checking}
+        onChange={values => onChange({ ...mapping, input_field: values.length === 1 ? values[0] || undefined : undefined,
+          input_fields: values.length > 1 ? values : undefined })} />
+      <DatasetFieldList group="context" values={contexts} fields={foundFields} reserved={[...inputs, target]} disabled={disabled || checking}
+        onChange={values => onChange({ ...mapping, context_field: values.length === 1 ? values[0] || undefined : undefined,
+          context_fields: values.length > 1 ? values : undefined })} />
+    </div>}
+    {fieldProblem && <TrainingIssue text={fieldProblem} />}
+    {json && <div className="evaluation-actions">
+      <button className="button compact" type="button" disabled={disabled || checking || Boolean(fieldProblem)} onClick={onCheck}>
+        <SearchCheck size={15} /> {checking ? 'Checking dataset...' : 'Check dataset'}</button>
+      {current && current.sampled_rows > 0 && <span className="quiet" role="status">{current.sampled_rows} sampled {current.sampled_rows === 1 ? 'record' : 'records'}</span>}
+    </div>}
+    {json && !fieldProblem && (error || current?.problem) && <TrainingIssue text={error || current?.problem || ''} />}
+    {json && Boolean(current?.examples.length) && <details className="evaluation-disclosure">
+      <summary>Mapped examples</summary>
+      {current?.examples.map((example, index) => <dl className="training-dataset-preview" key={index}>
+        <dt>Input</dt><dd>{example.input}</dd><dt>Target</dt><dd>{example.target}</dd>
+      </dl>)}
+    </details>}
   </details>;
 }
 
@@ -281,12 +389,15 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   const [splitMode, setSplitMode] = useState<DatasetSplit['mode']>('percentages');
   const [percentages, setPercentages] = useState(defaultPercentages);
   const [upload, setUpload] = useState<File>();
-  const [mapping, setMapping] = useState<DatasetImport>({ format: 'auto' });
+  const [mapping, setMapping] = useState(defaultMapping);
+  const [datasetCheck, setDatasetCheck] = useState<DatasetCheck>();
+  const [checkingDataset, setCheckingDataset] = useState(false);
+  const [datasetCheckError, setDatasetCheckError] = useState('');
   const [uploading, setUploading] = useState(false);
   const [fileError, setFileError] = useState('');
   const [backend, setBackend] = useState<TrainingStatus | null>(null);
-  const [jobs, setJobs] = useState<TrainingJob[]>([]);
-  const [artifacts, setArtifacts] = useState<Artifact[]>([]);
+  const [jobs, setJobs] = useState<TrainingJob[] | null>(null);
+  const [artifacts, setArtifacts] = useState<Artifact[] | null>(null);
   const [artifactId, setArtifactId] = useState(() => new URLSearchParams(window.location.search).get('artifact') ?? '');
   const [runId, setRunId] = useState(() => new URLSearchParams(window.location.search).get('run') ?? '');
   const [detail, setDetail] = useState<TrainingDetail | null>(null);
@@ -299,6 +410,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   const [busy, setBusy] = useState(false);
   const attempt = useRef<{ input: string; key: string; dataset?: File } | null>(null);
   const hubRequest = useRef<AbortController | null>(null);
+  const datasetRequest = useRef<AbortController | null>(null);
   const uploadRequest = useRef<AbortController | null>(null);
   const models = backend?.models.filter(model => model.modality === 'text' && model.kind === 'adapter') ?? [];
   const model = models.find(choice => choice.model_id === baseId) ?? models[0];
@@ -313,14 +425,18 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
     && backend.problem?.code !== 'training_environment' && !statusError && !busy && !checkingHub);
   const dataset = backend?.datasets[0];
   const active = detail?.run.run_id === runId ? detail : null;
-  const queued = backend?.busy ?? jobs.some(job => job.status === 'queued' || job.status === 'running');
+  const queued = backend?.busy ?? jobs?.some(job => job.status === 'queued' || job.status === 'running') ?? false;
+  const jobPlaceholder = catalogError ? 'Job history unavailable' : jobs ? 'No training jobs yet' : 'Loading jobs...';
   const provided = useUpload && splitMode === 'provided';
   const weights = splitNames.map(name => Number(percentages[name]));
   const total = weights.reduce((sum, item) => sum + item, 0);
   const validSplit = provided || (total === 100 && weights.every(value => Number.isInteger(value) && value >= 1 && value <= 98));
+  const uploadNeedsMapping = useUpload && (Boolean(fieldMappingProblem(mapping)) ||
+    (datasetCheck?.mapping === mapping && Boolean(datasetCheck.problem && datasetCheck.sampled_rows)));
 
   useEffect(() => () => {
     hubRequest.current?.abort();
+    datasetRequest.current?.abort();
     uploadRequest.current?.abort();
   }, []);
 
@@ -373,6 +489,32 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
 
   function resetHubCheck() { setHubCheck(undefined); setHubError(''); setInputs({}); }
 
+  async function checkDataset(file: File, options: DatasetImport) {
+    datasetRequest.current?.abort();
+    const abort = new AbortController();
+    datasetRequest.current = abort;
+    setCheckingDataset(true); setDatasetCheckError('');
+    try {
+      const result = await checkTrainingDataset(file, options, abort.signal);
+      if (!abort.signal.aborted) { setMapping(result.mapping); setDatasetCheck(result); }
+    } catch (issue) {
+      if (!abort.signal.aborted) setDatasetCheckError(messageOf(issue));
+    } finally {
+      if (datasetRequest.current === abort) { datasetRequest.current = null; setCheckingDataset(false); }
+    }
+  }
+
+  function chooseDataset(file?: File) {
+    datasetRequest.current?.abort();
+    datasetRequest.current = null;
+    setCheckingDataset(false); setDatasetCheck(undefined); setDatasetCheckError(''); setMapping(defaultMapping);
+    const issue = file?.size === 0 ? 'Choose a nonempty dataset.' :
+      file && datasetLimit && file.size > datasetLimit ? `The dataset exceeds the ${fileSize(datasetLimit)} upload limit.` : '';
+    setFileError(issue); setUpload(issue ? undefined : file);
+    if (!issue && file && ['auto', 'json', 'jsonl'].includes(datasetFormat(file, 'auto'))) void checkDataset(file, defaultMapping);
+    return !issue;
+  }
+
   async function checkModel() {
     if (!canCheckHub || hubRequest.current) return;
     const abort = new AbortController();
@@ -382,7 +524,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
       const result = await checkHubModel({ huggingface_model: hubId }, abort.signal);
       if (!abort.signal.aborted) { setHubCheck(result); setInputs({}); }
     } catch (issue) {
-      if (!abort.signal.aborted) { resetHubCheck(); setUpload(undefined); setHubError(messageOf(issue)); }
+      if (!abort.signal.aborted) { resetHubCheck(); chooseDataset(); setHubError(messageOf(issue)); }
     } finally {
       hubRequest.current = null;
       if (!abort.signal.aborted) setCheckingHub(false);
@@ -423,7 +565,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   function queue(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const dataName = useUpload ? upload?.name : dataset && `${dataset.name} v${dataset.version}`;
-    if (checkingHub || queued || !canChooseBase || !controls || !dataName || !validSplit) return;
+    if (checkingHub || checkingDataset || uploadNeedsMapping || queued || !canChooseBase || !controls || !dataName || !validSplit) return;
     const confirmation = fromHub ? `Download ${hubId} (${fileSize(checkedHub!.download_bytes)}) and train on ${dataName}?` : `Train ${model?.name} on ${dataName}?`;
     if (!window.confirm(confirmation)) return;
     const values = Object.fromEntries(controls.map(control => [control.name, Number(inputs[control.name] ?? control.default)]));
@@ -439,7 +581,7 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
   return <>
     <header className="page-heading"><div><p className="eyebrow">Workbench</p><h1>Model Lab</h1></div>
       <div className="evaluation-actions">
-        <a className="button compact" href="/models"><Cpu size={15} /> Local models</a>
+        <a className="button compact" href="/models"><Cpu size={15} /> Models</a>
         <button className="icon-button" type="button" aria-label="Refresh training jobs" title="Refresh training jobs"
           onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} /></button></div></header>
     {(actionError || statusError || catalogError || traceError) && <TrainingIssue text={actionError || statusError || catalogError || traceError} />}
@@ -448,10 +590,12 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
         <section className="surface" aria-label="Train a text model">
           <div className="panel-heading evaluation-row"><h2><FlaskConical size={17} /> Train a text model</h2>
             <div className="evaluation-actions">
-              <span className="quiet" role="status">{statusError || workerIssue || missingCatalog ? 'Worker unavailable' : backend?.ready ? `Worker ready / ${backend.device?.toUpperCase()}` : backend?.starting ? 'Loading base model...' : backend ? 'Worker stopped' : 'Checking backend...'}</span>
+              <span className="quiet" role="status">{statusError || workerIssue || missingCatalog ? 'Worker unavailable' :
+                backend?.ready ? `Worker ready${backend.device ? ` / ${backend.device.toUpperCase()}` : ''}` :
+                backend?.starting ? 'Starting worker...' : backend ? 'Worker stopped' : 'Checking worker status...'}</span>
               {!backend?.ready && <button className="button compact" type="button"
                 disabled={busy || !backend || backend.starting || Boolean(statusError) || backend.problem?.code === 'training_environment'}
-                onClick={() => void setWorker(true)}><Power size={16} /> {backend?.starting ? 'Starting worker...' : 'Enable Model Lab'}</button>}
+                onClick={() => void setWorker(true)}><Power size={16} /> Enable Model Lab</button>}
               {backend?.managed && backend.ready && <button className="button compact" type="button" disabled={busy || queued || Boolean(statusError)}
                 title={queued ? 'Wait for pending jobs to finish' : 'Stop the Model Lab worker'} onClick={() => void setWorker(false)}><Square size={15} /> Stop worker</button>}
             </div>
@@ -461,12 +605,12 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
             {missingCatalog && <TrainingIssue text="No compatible bases were returned. Restart make api from this checkout, then refresh Model Lab." />}
             <label>Base source<select value={baseSource} disabled={busy || checkingHub} onChange={event => {
               setBaseSource(event.target.value === 'huggingface' ? 'huggingface' : 'bundled');
-              setUpload(undefined); setFileError(''); setActionError(''); resetHubCheck();
+              chooseDataset(); setActionError(''); resetHubCheck();
             }}><option value="bundled">Bundled text models</option><option value="huggingface">Hugging Face</option></select></label>
             {fromHub ? <div>
               <div className="training-hub-field">
                 <label>Hugging Face model ID<input value={hubModel} placeholder="organization/model-name" maxLength={193} required disabled={busy || checkingHub}
-                  spellCheck={false} onChange={event => { setHubModel(event.target.value); setUpload(undefined); setFileError(''); resetHubCheck(); }} /></label>
+                  spellCheck={false} onChange={event => { setHubModel(event.target.value); chooseDataset(); resetHubCheck(); }} /></label>
                 <button className="button" type="button" disabled={!canCheckHub} onClick={() => void checkModel()}>
                   <SearchCheck size={15} /> {checkingHub ? 'Checking...' : 'Check model'}</button>
               </div>
@@ -483,23 +627,23 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
             </select></label>}
             {canChooseBase && <>
               <label>Dataset source<select value={source} disabled={busy} onChange={event => {
-                setSource(event.target.value as typeof source); setUpload(undefined); setFileError('');
+                setSource(event.target.value as typeof source); chooseDataset();
               }}><option value="example">PII detection (synthetic)</option><option value="upload">Upload dataset</option></select></label>
               <div className="evaluation-actions">
                 <a className="button compact" href="/api/training/datasets/example" target="_blank" rel="noopener noreferrer"><BookOpen size={15} /> View PII example</a>
                 <a className="button compact" href="/api/training/datasets/example?download=true" download><Download size={15} /> Download example</a>
               </div>
               {useUpload && <div>
-                <label>Text dataset file<input type="file"
+                <label>Text dataset file<input type="file" accept=".json,.jsonl,.ndjson,.csv,.tsv,.parquet,application/json"
                   required disabled={busy} onChange={event => {
-                    const file = event.target.files?.[0];
-                    const issue = file?.size === 0 ? 'Choose a nonempty dataset.' :
-                      file && datasetLimit && file.size > datasetLimit ? `The dataset exceeds the ${fileSize(datasetLimit)} upload limit.` : '';
-                    setFileError(issue); setUpload(issue ? undefined : file); setMapping({ format: 'auto' });
+                    if (!chooseDataset(event.target.files?.[0])) event.target.value = '';
                   }} />
                 </label>
                 {datasetLimit && <p className="quiet">{upload ? `${fileSize(upload.size)} / ` : ''}{fileSize(datasetLimit)} upload limit</p>}
-                {upload && <DatasetMappingFields mapping={mapping} provided={provided} onChange={setMapping} disabled={busy} />}
+                {upload && <DatasetMappingFields file={upload} mapping={mapping} provided={provided} disabled={busy} checking={checkingDataset}
+                  checked={datasetCheck} error={datasetCheckError} onCheck={() => void checkDataset(upload, mapping)} onChange={value => {
+                    setMapping(value); setDatasetCheckError('');
+                  }} />}
                 <a className="span-link" href="/api/guides/docs/workflows/model-and-training.md#dataset-formats" target="_blank" rel="noopener noreferrer"><BookOpen size={14} /> Dataset formats</a>
                 {fileError && <TrainingIssue text={fileError} />}
               </div>}
@@ -518,7 +662,8 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
                     value={inputs[control.name] ?? String(control.default)} onChange={event => setInputs(current => ({ ...current, [control.name]: event.target.value }))} />
                 </label>)}
               </div>
-              <div className="evaluation-actions"><button className="button prompt-primary" type="submit" disabled={disabled || checkingHub || !controls || !validSplit || !(useUpload ? upload : dataset)}>
+              <div className="evaluation-actions"><button className="button prompt-primary" type="submit"
+                disabled={disabled || checkingHub || checkingDataset || uploadNeedsMapping || !controls || !validSplit || !(useUpload ? upload : dataset)}>
                 <Play size={15} /> {uploading ? 'Uploading...' : busy ? 'Queuing...' : 'Queue training'}</button>
                 {uploading && <button className="button compact" type="button" onClick={() => uploadRequest.current?.abort()}><X size={15} /> Cancel upload</button>}
                 {queued && <span className="quiet" role="status">A Model Lab job is already active.</span>}
@@ -527,11 +672,11 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
           </form>
         </section>
         <section className="surface" aria-label="Training job history">
-          <div className="panel-heading"><h2><ClipboardList size={17} /> Jobs</h2></div>
-          <div className="evaluation-body"><label>Inspect run<select value={runId} onChange={event => setRunId(event.target.value)} disabled={!jobs.length}>
-            {!runId && <option value="">No job selected</option>}
-            {runId && !jobs.some(job => job.run_id === runId) && <option value={runId}>Saved run / {runId.slice(0, 8)}</option>}
-            {jobs.map(job => <option key={job.run_id} value={job.run_id}>{job.config_snapshot.recipe.base_model} / {job.config_snapshot.operation} / {job.status} / {job.run_id.slice(0, 8)}</option>)}
+          <div className="panel-heading"><h2><ClipboardList size={17} /> Training jobs</h2></div>
+          <div className="evaluation-body"><label>Inspect run<select value={runId} onChange={event => setRunId(event.target.value)} disabled={!jobs?.length}>
+            {!runId && <option value="">{jobPlaceholder}</option>}
+            {runId && !jobs?.some(job => job.run_id === runId) && <option value={runId}>Saved run / {runId.slice(0, 8)}</option>}
+            {jobs?.map(job => <option key={job.run_id} value={job.run_id}>{job.config_snapshot.recipe.base_model} / {job.config_snapshot.operation} / {job.status} / {job.run_id.slice(0, 8)}</option>)}
           </select></label>
           {active?.run.problem && <TrainingIssue text={active.run.problem.message} />}
           {active?.run.status === 'failed' && <div className="evaluation-actions"><button type="button" className="button compact" disabled={disabled}
@@ -542,19 +687,21 @@ export function TrainingLab({ onArtifactsChanged }: { onArtifactsChanged: () => 
       </div>
       {active ? <JobTrace key={runId} detail={active} /> : <section className="surface" aria-label="Training workflow trace">
         <div className="panel-heading"><h2><Activity size={17} /> Job trace</h2></div>
-        <p className="quiet padded" role="status">{runId && !traceError ? 'Opening saved job...' : 'No job selected.'}</p></section>}
+        <p className="quiet padded" role="status">{runId ? traceError ? 'Job trace unavailable' : 'Opening saved job...' : jobPlaceholder}</p></section>}
     </div>
     {active?.comparison && <HeldOut key={runId} report={active.comparison} artifact={active.artifact} run={active.run} />}
     <section className="surface training-section" aria-label="Training artifact registry">
       <div className="panel-heading"><h2><Cpu size={17} /> Artifact registry</h2></div>
-      {artifacts.length ? <div className="trace-table"><table><thead><tr><th scope="col">Artifact</th><th scope="col">Base model</th><th scope="col">Dataset</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+      {artifacts?.length ? <div className="trace-table training-registry-table" tabIndex={0} role="region" aria-label="Registered model versions">
+        <table><thead><tr><th scope="col">Artifact</th><th scope="col">Base model</th><th scope="col">Dataset</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
         <tbody>{artifacts.map(item => <tr key={item.artifact_id}><th scope="row"><a href={`/model-lab?artifact=${encodeURIComponent(item.artifact_id)}`}
           onClick={event => { if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); setArtifactId(item.artifact_id); } }}>
           {artifactName(item)}</a></th><td>{item.recipe.base_model}</td><td>{item.dataset.name} v{item.dataset.version}</td><td>{artifactStatus(item)}</td>
           <td><button type="button" className="button compact" disabled={disabled} onClick={() => {
             if (window.confirm(`Reload ${artifactName(item)} for a held-out comparison?`)) void submit(`/artifacts/${encodeURIComponent(item.artifact_id)}/compare`);
           }}><Play size={13} /> Reload and compare</button></td></tr>)}</tbody>
-      </table></div> : <p className="quiet padded">No registered training artifacts.</p>}
+      </table></div> : <p className="quiet padded" role="status">{catalogError ? 'Artifact registry unavailable' :
+        artifacts ? 'No registered training artifacts.' : 'Loading artifacts...'}</p>}
     </section>
     {artifactId && <ArtifactCard key={artifactId} artifactId={artifactId} onChanged={() => {
       setHistory(value => value + 1); onArtifactsChanged();

@@ -358,7 +358,7 @@ class HubCompatibility(HubCheckInput):
     controls: list[TrainingControl]
 
 
-HUB_MAX_MIB = 10 * 1024
+HUB_MAX_MIB = 5 * 1024
 
 
 class TrainingStatus(Backend):
@@ -404,6 +404,6 @@ def hub_max_mib(settings: Mapping[str, str]) -> int:
     if settings.get("TRAINING_HF_DOWNLOADS", "1") != "1":
         return 0
     try:
-        return number(settings, "TRAINING_HF_MAX_MIB", HUB_MAX_MIB, HUB_MAX_MIB)
+        return min(HUB_MAX_MIB, number(settings, "TRAINING_HF_MAX_MIB", HUB_MAX_MIB))
     except ValueError as error:
         raise TrainingError("hub_download_settings", str(error)) from None

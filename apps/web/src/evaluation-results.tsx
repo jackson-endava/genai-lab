@@ -118,6 +118,8 @@ function Trends({ run, recent }: { run: EvaluationRun; recent: EvaluationRun[] }
   </details>;
 }
 
+const changeLabels = { regression: 'Regression', improvement: 'Improvement', unchanged: 'Unchanged', error: 'Execution error' };
+
 export function EvaluationResults({ detail, recent, retrying, onRetry }: {
   detail: EvaluationDetail; recent: EvaluationRun[]; retrying: boolean; onRetry: () => void;
 }) {
@@ -134,7 +136,7 @@ export function EvaluationResults({ detail, recent, retrying, onRetry }: {
   const system = run.request.settings.system_prompts;
   return <div className="evaluation-detail">
     <section className="surface" aria-label="Evaluation overview">
-      <div className="panel-heading evaluation-row"><h2><Activity size={17} /> {dataset.name}</h2><TraceState status={run.status} /></div>
+      <div className="panel-heading evaluation-row evaluation-wrap"><h2><Activity size={17} /> {dataset.name}</h2><TraceState status={run.status} /></div>
       <div className="evaluation-body">
         <div className="evaluation-row evaluation-wrap">
           <p className="quiet">Dataset version {dataset.version} / {promptNames[run.route]} / v{run.baseline_version} to v{run.candidate_version} / {run.trigger}</p>
@@ -166,17 +168,17 @@ export function EvaluationResults({ detail, recent, retrying, onRetry }: {
       </div>
     </section>
     {pairs.length > 0 && <section className="surface" aria-label="Case comparison">
-      <div className="panel-heading evaluation-row"><h2><ListChecks size={17} /> Case comparison</h2>
+      <div className="panel-heading evaluation-row evaluation-wrap"><h2><ListChecks size={17} /> Case comparison</h2>
         <select aria-label="Filter case results" value={filter} onChange={event => setFilter(event.target.value)}>
           <option value="all">All cases</option><option value="regression">Regressions</option>
-          <option value="improvement">Improvements</option><option value="error">Errors</option>
+          <option value="improvement">Improvements</option><option value="error">Execution errors</option>
         </select>
       </div>
       <div className="evaluation-body">
         {selected ? <>
           <label>Case and repetition<select value={`${selected.case_key}:${selected.repetition}`} onChange={event => setPicked(event.target.value)}>
             {visible.map(pair => <option value={`${pair.case_key}:${pair.repetition}`} key={`${pair.case_key}:${pair.repetition}`}>
-              {pair.case_key} / {pair.repetition} / {pair.change}</option>)}
+              {pair.case_key} / repeat {pair.repetition} / {changeLabels[pair.change]}</option>)}
           </select></label>
           {caseInfo && <div className="evaluation-case">
             <h3>{caseInfo.question}</h3>

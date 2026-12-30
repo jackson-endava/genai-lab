@@ -111,8 +111,9 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
   const cacheStatus = loadError ? 'Cache status unavailable'
     : !stats ? 'Checking cache status...'
     : !stats.enabled ? 'Cache disabled (CACHE_ENABLED is off)'
-    : stats.error ? 'Cache enabled, stats incomplete'
-    : `TTL ${stats.ttl_seconds} s / cosine ${stats.minimum_similarity.toFixed(2)}`;
+    : stats.error ? 'Cache enabled, statistics incomplete'
+    : `Cache enabled / TTL ${stats.ttl_seconds} s / Minimum similarity ${stats.minimum_similarity.toFixed(2)}`;
+  const decisionStatus = busy === 'ask' ? 'Waiting for cache decision...' : busy === 'lookup' ? 'Looking up cached answers...' : 'No lookup result yet';
 
   useEffect(() => {
     const abort = new AbortController();
@@ -125,6 +126,10 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
   useEffect(() => () => action.current?.abort(), []);
 
   function show(decision: CacheDecision | null) { setResult(decision); setAnswer(''); setGrounded(null); setRunId(''); }
+
+  function clearDecision() { show(null); setNotice(''); setError(''); }
+
+  function changeQuestion(value: string) { setQuery(value); clearDecision(); }
 
   async function perform(operation: RequestAction | Removal) {
     const kind = typeof operation === 'string' ? operation : 'remove';
@@ -209,21 +214,22 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
           <label>Answer source<select value={source} disabled={busy !== null} required onChange={event => {
             const value = event.target.value;
             setSource(value === 'model' || value === 'document' ? value : '');
-            setDocumentId(''); setAudit(null); setNotice(''); show(null);
+            setDocumentId(''); setAudit(null); clearDecision();
           }}>
             <option value="">Select a source</option>
             <option value="model">Model only</option>
             <option value="document" disabled={!documentsAvailable}>Document</option>
           </select></label>
-          <label>Question<textarea value={query} onChange={event => setQuery(event.target.value)} placeholder={defaultQuestion}
+          <label>Question<textarea value={query} onChange={event => changeQuestion(event.target.value)} placeholder={defaultQuestion}
             maxLength={480} rows={3} disabled={busy !== null} required /></label>
           {source === 'document' && <IndexedDocumentSelect label="Document" allLabel="Select an indexed document" value={documentId}
-            onChange={value => { setDocumentId(value); setAudit(null); setNotice(''); show(null); }} disabled={busy !== null} required />}
+            onChange={value => { setDocumentId(value); setAudit(null); clearDecision(); }} disabled={busy !== null} required />}
           <div className="prompt-pair">
             <label>Max output tokens<input type="number" min={outputTokens.minimum} max={outputTokens.maximum} step="1" value={outputTokens.value}
               placeholder={outputTokens.placeholder} title="Clear to use the model default" disabled={busy !== null}
-              onChange={event => { outputTokens.setValue(event.target.value); setAudit(null); setNotice(''); show(null); }} /></label>
-            {documentId && <label>Top passages<input type="number" min="1" max="8" value={top} onChange={event => { setTop(event.target.valueAsNumber || 1); setAudit(null); }} disabled={busy !== null} /></label>}
+              onChange={event => { outputTokens.setValue(event.target.value); setAudit(null); clearDecision(); }} /></label>
+            {documentId && <label>Top passages<input type="number" min="1" max="8" value={top} disabled={busy !== null}
+              onChange={event => { setTop(event.target.valueAsNumber || 1); setAudit(null); clearDecision(); }} /></label>}
           </div>
           {error && <CacheIssue text={error} />}
           <div className="evaluation-actions">
@@ -233,10 +239,10 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
               <Search size={15} /> Lookup only</button>
             {busy && busy !== 'remove' && busy !== 'invalidate' && <button className="icon-button" type="button" title="Stop request" aria-label="Stop request" onClick={() => action.current?.abort()}><Square size={14} /></button>}
             {documentId && reranker && <label className="document-filter"><input type="checkbox" checked={rerank} disabled={busy !== null}
-              onChange={event => { setRerank(event.target.checked); setAudit(null); }} /> Rerank</label>}
+              onChange={event => { setRerank(event.target.checked); setAudit(null); clearDecision(); }} /> Rerank</label>}
           </div>
           <div className="evaluation-actions cache-secondary-actions">
-            <button className="button compact" type="button" disabled={busy !== null} onClick={() => setQuery(fixture[0].query)}>
+            <button className="button compact" type="button" disabled={busy !== null} onClick={() => changeQuestion(fixture[0].query)}>
               <ClipboardList size={14} /> Load fixture question</button>
             <button className="button compact" type="button" disabled={!ready || busy !== null || !validSettings} onClick={() => void perform('audit')}>
               <ListChecks size={14} /> Fixture audit</button>
@@ -249,7 +255,7 @@ export function CacheLab({ model, documentsAvailable, reranker }: { model?: Mode
         <div className="panel-heading"><h2><Search size={16} /> Lookup decision</h2>
           {runId && <a className="span-link" href={`/chat?run=${runId}`} target="_blank" rel="noopener noreferrer">Open trace</a>}</div>
         <div className="evaluation-body">
-          {result ? <CacheDecisionDetails decision={result} /> : <p className="quiet" role="status">{busy ? 'Waiting for lookup...' : 'No lookup selected'}</p>}
+          {result ? <CacheDecisionDetails decision={result} /> : <p className="quiet" role="status">{decisionStatus}</p>}
           {answer && <div className="cache-answer"><p>{answer}</p>{grounded && <ul className="citation-list" aria-label="Answer sources">
             {grounded.citations.map(item => <li key={item.number}>
               <a href={sourceUrl(item.document_id, item.version_id, item)} target="_blank" rel="noopener noreferrer">[{item.number}] {item.name}</a>

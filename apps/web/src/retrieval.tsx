@@ -70,7 +70,8 @@ function Results({ title, result, onIndex }: { title: string; result: SearchResu
       </select></label>
       <div className="retrieval-table" tabIndex={0} role="region" aria-label={`${title} candidate ranks`}>
         <table><caption className="sr-only">Candidate ranks and scores</caption>
-          <thead><tr><th>Candidate</th><th>Dense</th><th>BM25</th><th>RRF</th><th>Rerank</th><th>Final</th></tr></thead>
+          <thead><tr><th scope="col">Candidate</th><th scope="col">Dense rank</th><th scope="col">BM25 rank</th>
+            <th scope="col">RRF rank</th><th scope="col">Rerank score</th><th scope="col">Final rank</th></tr></thead>
           <tbody>{sorted.map(item => <tr key={item.chunk_id} data-picked={selected.chunk_id === item.chunk_id}>
             <th scope="row"><button className="span-link" type="button" aria-pressed={selected.chunk_id === item.chunk_id}
               onClick={() => setPicked(item.chunk_id)}>
@@ -141,7 +142,8 @@ function IndexInspector({ catalog, selected, onSelect }: {
           <dt>Embedding digest</dt><dd>{preview.index.embedding_digest}</dd>
           <dt>Passages</dt><dd>{preview.index.chunk_count} indexed / {preview.index.parent_count} parents</dd>
         </dl>
-        <div className="retrieval-page"><span role="status">{offset + 1}-{offset + preview.chunks.length} of {preview.total}</span>
+        <div className="retrieval-page"><span role="status">{preview.chunks.length ?
+          `${offset + 1}-${offset + preview.chunks.length} of ${preview.total}` : preview.total ? 'No chunks on this page' : 'No chunks'}</span>
           <div className="document-actions">
             <button type="button" className="icon-button" title="Previous page" aria-label="Previous page" disabled={!offset}
               onClick={() => setPage({ index: selected, offset: Math.max(0, offset - pageSize) })}><ChevronLeft size={16} /></button>
@@ -178,6 +180,7 @@ export function RetrievalLab({ settings, error, onRefresh }: {
   const defaults = { ...searchDefaults, mode: settings?.chunk_mode ?? searchDefaults.mode };
   const firstLayout = first ?? defaults;
   const secondLayout = second ?? { ...defaults, rerank: true };
+  const documents = inventory?.documents.filter(doc => !filter.source || doc.source === filter.source) ?? [];
 
   useEffect(() => () => pending.current?.abort(), []);
   useEffect(() => {
@@ -235,15 +238,15 @@ export function RetrievalLab({ settings, error, onRefresh }: {
           <legend className="sr-only">Search query and filters</legend>
           <label className="retrieval-query">Query<input value={query} maxLength={1200} required placeholder="How do Amazon Bedrock Knowledge Bases use a vector store?"
             onChange={event => setQuery(event.target.value)} /></label>
-          <label>Source<select value={filter.source} onChange={event => setFilter({ ...filter, source: event.target.value })}>
+          <label>Source<select value={filter.source} onChange={event => setFilter({ ...filter, source: event.target.value, document_id: '' })}>
             <option value="">All sources</option><option value="upload">Upload</option><option value="folder">Inbox</option>
           </select></label>
           <label>Document<select value={filter.document_id} onChange={event => setFilter({ ...filter, document_id: event.target.value })}>
-            <option value="">All documents</option>{inventory?.documents.map(doc => <option key={doc.document_id} value={doc.document_id}>{doc.name}</option>)}
+            <option value="">All documents</option>{documents.map(doc => <option key={doc.document_id} value={doc.document_id}>{doc.name}</option>)}
           </select></label>
-          <label>Top K<input type="number" min="1" max="8" required value={filter.top_k || ''}
+          <label>Results (top K)<input type="number" min="1" max="8" required value={filter.top_k || ''}
             onChange={event => setFilter({ ...filter, top_k: event.target.valueAsNumber })} /></label>
-          <label>Candidate K<input type="number" min={filter.top_k || 1} max="24" required value={filter.candidate_k || ''}
+          <label>Candidate pool<input type="number" min={filter.top_k || 1} max="24" required value={filter.candidate_k || ''}
             onChange={event => setFilter({ ...filter, candidate_k: event.target.valueAsNumber })} /></label>
         </fieldset>
         <fieldset className="retrieval-layouts" disabled={busy}>

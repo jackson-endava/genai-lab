@@ -180,18 +180,18 @@ function DatasetEditor({ from, onSaved }: { from: EvaluationDataset | null; onSa
   </section>;
 }
 
-function Datasets({ datasets, defaults, savingDefault, onSaved, onDefault }: {
-  datasets: EvaluationDataset[]; defaults: EvaluationDefault[]; savingDefault: boolean;
+function Datasets({ datasets, unavailable, defaults, savingDefault, onSaved, onDefault }: {
+  datasets: EvaluationDataset[] | null; unavailable: boolean; defaults: EvaluationDefault[]; savingDefault: boolean;
   onSaved: (item: EvaluationDataset) => void; onDefault: (item: EvaluationDataset) => void;
 }) {
   const [from, setFrom] = useState<{ dataset: EvaluationDataset; revision: number } | null>(null);
   return <div className="evaluation-detail">
     <section className="surface" aria-label="Dataset versions">
       <div className="panel-heading"><h2><Database size={17} /> Dataset versions</h2></div>
-      <ul className="service-list evaluation-datasets">{datasets.map(item => {
+      <ul className="service-list evaluation-datasets">{datasets?.map(item => {
         const selected = defaults.some(value => value.dataset_version_id === item.dataset_version_id);
         return <li key={item.dataset_version_id}>
-          <div><strong>{item.name}</strong><p className="quiet">Version {item.version} / {routeLabels[item.route]} / {item.cases.length} cases</p>
+          <div><strong>{item.name}</strong><p className="quiet">Version {item.version} / {routeLabels[item.route]} / {item.cases.length} {item.cases.length === 1 ? 'case' : 'cases'}</p>
             <p className="quiet">{item.description}</p></div>
           <div className="evaluation-actions">
             <button className="button compact" type="button" disabled={savingDefault || selected} onClick={() => onDefault(item)}>
@@ -201,7 +201,8 @@ function Datasets({ datasets, defaults, savingDefault, onSaved, onDefault }: {
           </div>
         </li>;
       })}</ul>
-      {!datasets.length && <p className="quiet padded">No dataset versions loaded</p>}
+      {!datasets?.length && <p className="quiet padded" role="status">{unavailable ? 'Dataset versions unavailable' :
+        datasets ? 'No dataset versions yet' : 'Loading dataset versions...'}</p>}
     </section>
     <DatasetEditor from={from?.dataset ?? null} key={from?.revision ?? 0} onSaved={onSaved} />
   </div>;
@@ -355,7 +356,7 @@ export function EvaluationStudio({ models, preferredModel }: { models: Model[]; 
   const [eventId, setEventId] = useState(initial.event);
   const [picked, setPicked] = useState(initial.run);
   const [chosenDataset, setChosenDataset] = useState('');
-  const [datasets, setDatasets] = useState<EvaluationDataset[]>([]);
+  const [datasets, setDatasets] = useState<EvaluationDataset[] | null>(null);
   const [defaults, setDefaults] = useState<EvaluationDefault[]>([]);
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState('');
@@ -365,8 +366,7 @@ export function EvaluationStudio({ models, preferredModel }: { models: Model[]; 
   const [runError, setRunError] = useState('');
   const [notice, setNotice] = useState('');
   const [worker, setWorker] = useState<OperationsStatus | null>();
-  const dataset = datasets.find(item => item.dataset_version_id === chosenDataset) ?? datasets[0];
-  const versionedNames = new Set(datasets.filter(item => item.version > 1).map(item => item.name));
+  const dataset = datasets?.find(item => item.dataset_version_id === chosenDataset) ?? datasets?.[0];
   const runId = picked || runs?.[0]?.run_id || '';
   const workerStatus = worker === undefined ? 'Checking evaluation worker...' : worker === null ? 'Evaluation worker status unavailable'
     : !worker.document_worker.ready ? worker.workflow_worker_on_demand ? 'Evaluation worker starts when work is queued' : 'Evaluation worker offline; run make worker'
@@ -457,7 +457,7 @@ export function EvaluationStudio({ models, preferredModel }: { models: Model[]; 
     {datasetError && <EvaluationIssue message={datasetError} />}
     {defaultError && <EvaluationIssue message={defaultError} />}
     {notice && <p className="quiet prompt-notice" role="status">{notice}</p>}
-    {view === 'datasets' ? <Datasets datasets={datasets} defaults={defaults} savingDefault={savingDefault} onDefault={item => void chooseDefault(item)} onSaved={item => {
+    {view === 'datasets' ? <Datasets datasets={datasets} unavailable={Boolean(datasetError)} defaults={defaults} savingDefault={savingDefault} onDefault={item => void chooseDefault(item)} onSaved={item => {
       setChosenDataset(item.dataset_version_id); setRevision(current => current + 1); setNotice(`Registered version ${item.version} of ${item.name}.`);
     }} /> : <>
       {runError && <EvaluationIssue message={runError} />}
@@ -466,8 +466,8 @@ export function EvaluationStudio({ models, preferredModel }: { models: Model[]; 
         <summary>New comparison</summary>
         <div className="evaluation-body evaluation-dataset-picker"><label>Dataset version<select value={dataset.dataset_version_id}
           onChange={event => setChosenDataset(event.target.value)}>
-          {datasets.map(item => <option value={item.dataset_version_id} key={item.dataset_version_id}>
-            {versionedNames.has(item.name) ? `Version ${item.version} / ` : ''}{item.name} / {routeLabels[item.route]}
+          {datasets?.map(item => <option value={item.dataset_version_id} key={item.dataset_version_id}>
+            {item.name} v{item.version} / {routeLabels[item.route]}
           </option>)}
         </select></label></div>
         <RunForm dataset={dataset} models={models} preferredModel={preferredModel} onQueued={queued} key={dataset.dataset_version_id} />
@@ -483,7 +483,7 @@ export function EvaluationStudio({ models, preferredModel }: { models: Model[]; 
               <span className="quiet">Dataset version {run.dataset_version} / v{run.baseline_version} to v{run.candidate_version} / {clock(run.created_at)}</span>
               <TraceState status={run.status} />
             </button></li>)}</ul> : <p className="quiet padded" role="status">
-            {runs === null ? 'Loading runs...' : eventId ? 'Waiting for the evaluation worker...' : 'No evaluations yet.'}</p>}
+            {runError ? 'Runs unavailable' : runs === null ? 'Loading runs...' : eventId ? 'Waiting for the evaluation worker...' : 'No evaluations yet.'}</p>}
         </aside>
         {runId && <RunMonitor key={`${runId}:${revision}`} runId={runId} recent={runs ?? []} onQueued={queued} />}
       </div>

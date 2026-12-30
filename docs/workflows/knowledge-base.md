@@ -2,7 +2,7 @@
 
 **Trigger:** In [Knowledge Base](../../phases/03-document-sync/README.md), choose **Upload**, **Scan inbox**, **Delete source**, or **Retry job**. [Phase 04](../../phases/04-advanced-rag/README.md) also supports reindex, rechunk, and flush. These prepare a pending action. Only **Run** submits it. The periodic inbox check can still queue scans automatically; set `DOCUMENT_SCAN_INTERVAL_SECONDS=0` in the root `.env` before starting the worker for manual-only scans.
 
-**Browser uploads:** Choose a file and click **Run** to add it. Choose edited bytes with the same filename and click **Run** to update it. To delete it, select the source, click its trash icon, confirm, then click **Run**. Check **Deleted** to see the tombstone and versions.
+**Browser uploads:** Choose a nonempty PDF, TXT, or Markdown file up to 10 MiB. Check the filename in **Pending action**, then click **Run**. Choose edited bytes with the same filename and click **Run** to update it. To delete it, select the source, click **Delete source**, confirm, then click **Run**. Turn on **Include deleted** to see the tombstone and versions.
 
 **Inbox scans:** The inbox is a configured local folder, `.local/inbox` by default under the project root. Add a supported file to the folder, edit it in place, or move it out. After each change, click **Scan inbox**, then **Run**, to register, update, or tombstone that folder source. Scans do not process browser uploads or erase local files.
 

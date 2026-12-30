@@ -77,21 +77,21 @@ function Infrastructure({ state, loading, error, onRefresh }: {
   return <>
     <header className="page-heading">
       <div><p className="eyebrow">Operations</p><h1>Infrastructure</h1></div>
-      <button className="button" onClick={onRefresh} disabled={loading}><RefreshCw size={16} /> Refresh</button>
+      <button className="button" type="button" onClick={onRefresh} disabled={loading}><RefreshCw size={16} /> Refresh status</button>
     </header>
     {error && <Alert message={error} />}
     <section className="surface" aria-label="Service readiness">
       <div className="panel-heading"><h2><Activity size={17} /> Service readiness</h2>
-        <Status ready={state?.ready ?? false} pending={loading} /></div>
-      <ul className="service-list">
-        {state?.checks.map(check => <li key={check.name}>
+        <div role="status">{loading || !error ? <Status ready={state?.ready ?? false} pending={loading || !state} /> :
+          <span className="service-status unready"><span aria-hidden="true" />Status unavailable</span>}</div></div>
+      {!error && state && <ul className="service-list">
+        {state.checks.map(check => <li key={check.name}>
           <div className="service-identity"><span className="service-icon">
             {check.name === 'model' ? <Cpu size={18} /> : check.name === 'api' ? <Server size={18} /> : <Database size={18} />}
           </span><div><strong>{serviceLabels[check.name] ?? check.name}</strong><p>{check.detail}</p></div></div>
           <Status ready={check.ready} />
         </li>)}
-      </ul>
-      {!state && !error && <p className="quiet padded" role="status">Checking services...</p>}
+      </ul>}
     </section>
   </>;
 }
@@ -227,8 +227,8 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
 
   return <>
     <header className="page-heading">
-      <div><p className="eyebrow">Workbench</p><h1>Chat &amp; traces</h1></div>
-      <button className="button" disabled={sending || !turns.length} onClick={() => {
+      <div><p className="eyebrow">Workbench</p><h1>Chat &amp; Traces</h1></div>
+      <button className="button" type="button" disabled={sending || !(turns.length || draft || trace.run || traceLoading || traceError)} onClick={() => {
         closeTraceReader(); setTrace(emptyTrace); setTraceError(''); setTurns([]); setDraft('');
       }}>
         <SquarePen size={16} /> New chat</button>
@@ -252,8 +252,8 @@ function Chat({ model, provider, modelError, retrieval, onRefresh, onGovernance 
         {modelError && <Alert message={modelError} />}
         <div ref={transcript} className="transcript" aria-label="Conversation messages">
           {!turns.length && <div className="empty-chat"><div className="empty-mark"><MessagesSquare size={27} strokeWidth={1.6} /></div>
-            <h3>No messages</h3><button className="example" onClick={() => setDraft('Explain local model inference in one sentence.')}
-              disabled={!model}>Explain local model inference <ArrowUp size={13} /></button></div>}
+            <h3>No messages</h3><button className="example" type="button" onClick={() => setDraft('Explain local model inference in one sentence.')}
+              disabled={!model}>Explain local model inference <SquarePen size={13} /></button></div>}
           {turns.map(turn => <div className="turn" key={turn.id}>
             <article className="user-message"><p className="message-name">You</p><p>{turn.prompt}</p></article>
             <article className="assistant-message">
@@ -377,8 +377,8 @@ export function App() {
       <aside className="sidebar">
         <p className="eyebrow sidebar-label">Workspace</p>
         <nav aria-label="Workspace">
-          <a href={CHAT} aria-current={path === CHAT ? 'page' : undefined} onClick={event => navigate(event, CHAT)}><MessagesSquare size={17} /> Chat &amp; traces</a>
-          <a href={KNOWLEDGE} aria-current={path === KNOWLEDGE ? 'page' : undefined} onClick={event => navigate(event, KNOWLEDGE)}><FolderOpen size={17} /> Knowledge base</a>
+          <a href={CHAT} aria-current={path === CHAT ? 'page' : undefined} onClick={event => navigate(event, CHAT)}><MessagesSquare size={17} /> Chat &amp; Traces</a>
+          <a href={KNOWLEDGE} aria-current={path === KNOWLEDGE ? 'page' : undefined} onClick={event => navigate(event, KNOWLEDGE)}><FolderOpen size={17} /> Knowledge Base</a>
           <a href={RETRIEVAL} aria-current={path === RETRIEVAL ? 'page' : undefined} onClick={event => navigate(event, RETRIEVAL)}><Search size={17} /> Retrieval Lab</a>
           <a href={PROMPTS} aria-current={path === PROMPTS ? 'page' : undefined} onClick={event => navigate(event, PROMPTS)}><FileCode size={17} /> Prompt Lab</a>
           <a href={EVALUATIONS} aria-current={path === EVALUATIONS ? 'page' : undefined} onClick={event => navigate(event, EVALUATIONS)}><ClipboardList size={17} /> Evaluations</a>

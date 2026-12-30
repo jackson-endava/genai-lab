@@ -6,7 +6,7 @@
 
 Finish [Phase 09](../09-guardrails/README.md) and the earlier walkthroughs. Use an Ubuntu environment with the [Phase 01 prerequisites](../01-local-infrastructure/README.md#install-prerequisites), installed local Ollama generation and embedding models, a pulled reranker prepared in [Phase 04](../04-advanced-rag/README.md), and the [Phase 08 training environment](../08-fine-tuning/README.md). Use a fresh local lab for the update, deletion, and policy activation exercises. Run the commands from the project root, where the [Makefile](../../Makefile) lives.
 
-To practice alongside an existing lab, use a separate Compose project and unused loopback ports. Point that API and worker at the same isolated store ports and use separate `DOCUMENT_DATA_DIR`, `DOCUMENT_WATCH_DIR`, and `TRAINING_DATA_DIR` paths. Use a separate `API_PORT` and matching web proxy as described in [Phase 02](../02-local-inference-and-ui/README.md#local-verification-and-notes). When finished, clean up only the resources you created for the exercise.
+To practice alongside an existing lab, use a separate checkout with its own root `.env`. Set a distinct `COMPOSE_PROJECT_NAME` and unused `POSTGRES_PORT`, `QDRANT_PORT`, and `REDIS_PORT`. The API and worker must use the same isolated stores. Keep `DOCUMENT_DATA_DIR`, `DOCUMENT_WATCH_DIR`, and `TRAINING_DATA_DIR` separate from the original lab. Set `API_PORT` to the same free port for `make api` and `make web`, and choose an unused `WEB_PORT`. Open the URL printed by the web server. Clean up only the resources created for the exercise.
 
 1. Run `make bootstrap`. Before starting the API and worker, set the following in the root `.env`, using your installed tags and local Ollama URL. Keep the generated database password private. Set `TRAINING_VENV` there if you use a custom path for the isolated environment.
 
@@ -22,18 +22,18 @@ To practice alongside an existing lab, use a separate Compose project and unused
 	TRAINING_DEVICE=cpu
 	```
 
-2. Run `make install-api install-web` if dependencies are not installed. Run `make up`, `make health`, and `make migrate`. Expect PostgreSQL, Qdrant, and Redis to report healthy and the configured Ollama tag to be available. The [migrations](../../infra/migrations/) add cache invalidation links, private replay verification, and the worker heartbeat without changing active policies or prompts.
+2. Run `make install-api install-web` if dependencies are not installed. Run `make up`, `make health`, and `make migrate`. Expect PostgreSQL, Qdrant, and Redis to report healthy and the configured Ollama tag to be available. The [PostgreSQL baseline](../../README.md#postgresql-baseline) includes cache invalidation links, private replay verification, and the worker heartbeat. An already-applied baseline does not change active policies or prompts.
 3. In separate terminals, run `make api` and `make web` with the same project configuration. Open [Operations](http://127.0.0.1:5173/operations) and [Infrastructure](http://127.0.0.1:5173/operations/infrastructure). Expect API, generation, embeddings, and reranker readiness, on-demand document and evaluation work, and measured API CPU time and peak RSS. If using manual mode, also run `make worker` and check its readiness. Training starts on submission or explicit enable. No paid inference or cloud account is required.
 
 ## Operations Controls
 
 | Action | Use it to | What to expect |
 | --- | --- | --- |
-| Filter by run kind or document, or open a run ID | Follow a source from update into indexes, cache invalidations, and evaluations. | Use matching version IDs and linked runs, not timestamp proximity. |
-| Compare and export | Inspect stage timing, settings, and differences between runs of the same kind. | JSON, CSV, and OTLP expose recorded fields and spans, not private conversation or passage text. |
+| **Workflow**, document filter, and **Open run** | Follow a source from update into indexes, cache invalidations, and evaluations. | Use matching version IDs and linked runs, not timestamp proximity. The URL keeps the selected run and document filter; **Clear document filter** removes the document scope. |
+| **Compare with** and export | Inspect stage timing, settings, and differences between runs of the same kind. | **No comparison** clears the second run. JSON, CSV, and available OTLP exports omit conversation and passage text. |
 | **Replay this Chat run** | Repeat a completed, governed local request with the original input and verified configuration. | Replay creates a linked run without cache reuse. It refuses to substitute a newer policy or source. |
 | **Simulate provider unavailable** | See failure and skipped stages without stopping the model service. | The intentional failure is scoped to the replay and sends no model request. |
-| **Infrastructure** | Diagnose database, model, and worker readiness before retrying. | Measurements are scoped to the API process where reported; missing metrics are not zero. |
+| **Service health** | Open Infrastructure to diagnose database and model readiness. | Operations shows worker status and API process measurements. Missing measurements are not zero. |
 | **Reset lab data** | Start over on a disposable lab after saving anything you need. | Requires explicit confirmation and idle workers. It clears managed lab data, not the inbox originals or installed Ollama weights. |
 
 ## Limits and Defaults
@@ -44,7 +44,13 @@ To practice alongside an existing lab, use a separate Compose project and unused
 
 ## Use in Chat and Traces
 
-Start with a fresh, governed Chat request with **Use cache** off. Follow the **Run ID** link in the saved trace to [Operations](http://127.0.0.1:5173/operations). Use Chat's trace for the stages of this one answer; use Operations to follow the linked document version, cache invalidation, evaluation, or replay. After a replay, compare the source and replay runs by their recorded IDs and spans. Exports contain measurements and lineage, not your conversation.
+You can inspect a running lab without repeating the integration gate:
+
+1. Open [Operations](http://127.0.0.1:5173/operations) and select a workflow or paste a full run ID and click **Open run**. **Recorded settings** shows the inputs and versions recorded for this run.
+2. Select a row in **Workflow stages** for measured event details. Use **Open workflow** to return to the screen that created the run. Linked **Cache invalidations** show revisions tied to a source change, not other changes recorded around the same time.
+3. Use **Compare with** to select a second run of the same kind. Switch **Workflow** back to **All workflows** or use **Clear document filter** if the run you want does not appear. Download **JSON** or **CSV** to keep a local copy. Inspection, comparison, and export do not rerun inference.
+
+For the replay exercise, start with a fresh, governed Chat request with **Use cache** off. Follow the **Run ID** link from the Chat trace. Use Chat's trace for the stages of this answer and Operations for linked document versions, invalidations, evaluations, and replays. After a replay, compare the source and replay runs by their recorded IDs and spans. Exports contain measurements and lineage, not your conversation.
 
 ## Final Integration Gate
 
@@ -68,6 +74,6 @@ Start with a fresh, governed Chat request with **Use cache** off. Follow the **R
 
 **Tools used:** PostgreSQL for workflow lineage, FastAPI and React/TypeScript for Operations, Python process resource counters, and OpenTelemetry Protocol (OTLP) JSON export.
 
-- **Connect workflows:** The [cache lineage migration](../../infra/migrations/0016_cache_workflow_lineage.sql) links document changes to their cache invalidations. The [Operations service](../../packages/observability/operations.py) reads related runs by stored IDs and projects allowlisted fields and measured spans for [the Operations view](../../apps/web/src/operations.tsx) and its exports.
-- **Replay without substituting inputs:** The [replay schema](../../infra/migrations/0017_chat_replay.sql) supports verifying re-entered input without storing the original conversation. The [Chat replay implementation](../../packages/inference/chat.py) uses the pinned configuration and evidence checks, bypasses cache reuse, and records the new run against its source.
+- **Connect workflows:** Cache lineage in the [baseline schema](../../infra/migrations/0001_baseline.sql) links document changes to their cache invalidations. The [Operations service](../../packages/observability/operations.py) reads related runs by stored IDs and projects allowlisted fields and measured spans for [the Operations view](../../apps/web/src/operations.tsx) and its exports.
+- **Replay without substituting inputs:** The [baseline schema](../../infra/migrations/0001_baseline.sql) supports verifying re-entered input without storing the original conversation. The [Chat replay implementation](../../packages/inference/chat.py) uses the pinned configuration and evidence checks, bypasses cache reuse, and records the new run against its source.
 - **Measure readiness:** The [worker entry point](../../apps/worker/main.py) records a heartbeat while it holds the database lease; Operations reports that alongside API process counters. The optional [collector configuration](../../infra/config/otel-collector.yaml) receives exported spans and is not required for local history.

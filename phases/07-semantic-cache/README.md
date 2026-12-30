@@ -13,14 +13,19 @@ CACHE_MAX_ENTRIES=128
 ```
 
 ```bash
-make up migrate
+make up
+make migrate
 ```
 
-The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revisions and invalidation history. The [cleanup migration](../../infra/migrations/0009_cache_cleanup.sql) allows removing history rows from view without reverting their revisions. Run `make api` and `make web` in separate terminals. The on-demand worker indexes saved jobs; use `make worker` if configured for manual mode or continuous inbox watching. Lookup is owned by the API. Keep embedding and artifact settings the same on the API and worker.
+The [baseline schema](../../infra/migrations/0001_baseline.sql) tracks cache revisions and invalidation history. Hiding a history row does not revert its revision. Run `make api` and `make web` in separate terminals. The on-demand worker indexes saved jobs; use `make worker` if configured for manual mode or continuous inbox watching. Lookup is owned by the API. Keep embedding and artifact settings the same on the API and worker.
 
 **Cache disabled with healthy Redis:** `make up` starts Redis but does not turn on answer caching in the API. `CACHE_ENABLED=0` or an unset value bypasses reuse. Set `CACHE_ENABLED=1` in the root `.env` and restart the API; an exported shell value overrides `.env`. `CACHE_ENABLED=1 make api` enables caching only for that launch. **Cache status unavailable** instead means the stats request failed; check the displayed error and refresh the view once it is resolved.
 
-`CACHE_TTL_SECONDS` bounds how long an entry can be reused, and `CACHE_MAX_ENTRIES` bounds storage. Redis stores exact answers; Qdrant proposes semantic matches; PostgreSQL tracks the revisions and invalidations used to decide whether an entry is still eligible.
+`CACHE_TTL_SECONDS` sets the time to live (TTL), and `CACHE_MAX_ENTRIES` bounds storage. Redis stores cached answers, Qdrant proposes semantic matches, and PostgreSQL tracks versions and invalidations.
+
+An **exact hit** reuses an answer for the same cache key. A **semantic hit** reuses one for an equivalent question that passes the similarity and eligibility checks. A **miss** means lookup found no reusable answer; a **bypass** means lookup was skipped, for example because caching was disabled or the request was ineligible. See the [decision details](../../docs/workflows/cache-lab.md) for how scope and versions affect reuse.
+
+Use **Lookup only** first if you are inspecting an existing lab without saving a new answer. Editing the question or request settings clears the previous result on screen, not the cache. Use **Cache activity** to inspect saved decisions or entries from earlier requests.
 
 ## Cache Controls
 
@@ -38,11 +43,11 @@ The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revis
 - **Temperature must be `0`.** Cache Lab uses `0` automatically. In Chat, **Use cache** is available only for local generators that support `0`, and turning it on sets and locks the Temperature field to `0`. Turn it off to use a different temperature. An API request with a nonzero effective temperature bypasses the cache.
 - **Governance is independent in Chat.** Turning **Use governance** off does not disable caching. Governed and ungoverned entries are kept separate, and the cache's sensitivity and citation checks still apply with governance off.
 - **Not every reply can warm the cache.** Use a standalone question. A model-only reply that stops at the token limit is not stored; raise the budget and generate again. RAG needs a validated generated answer with current citations. Abstentions, extractive fallbacks, prompt trials, and evaluations do not seed the cache.
-- **Keep the same scope and settings when checking a hit.** The model, output budget, prompt versions, and document scope affect reuse. Semantic matching also needs embeddings and a recognized equivalent question; similarity alone is not enough. See the [Cache Lab workflow](../../docs/workflows/cache-lab.md) for all eligibility rules.
+- **Keep the same scope and settings when checking a hit.** The model, output budget, prompt versions, and document scope affect reuse. Check **Lookup decision** and the saved **Cache** span before changing settings. Semantic matching also needs embeddings and a recognized equivalent question; similarity alone is not enough. See the [Cache Lab workflow](../../docs/workflows/cache-lab.md) for all eligibility rules.
 
 ## Local Walkthrough
 
-1. Open [Cache Lab](http://127.0.0.1:5173/cache-lab) and choose **Model only** as the answer source. For the default question `What does AWS Bedrock mean?`, **Lookup only** on an empty cache reports a miss without generating anything. Use **Ask with cache** to generate an eligible reply. If the completion reason reports a token limit, increase **Max output tokens** and ask again. Keep the same budget for lookup. Look up the same question for an **Exact hit**, then `What is AWS Bedrock?` for a **Semantic hit** when the embedding service is configured. Both return the saved reply without citations. A model-only hit reuses an answer; it does not fact-check it.
+1. Open [Cache Lab](http://127.0.0.1:5173/cache-lab) and check that the header shows **Cache enabled**. Choose **Model only** as the answer source. For the default question `What does AWS Bedrock mean?`, **Lookup only** on an empty cache reports a miss without generating anything. Use **Ask with cache** to generate an eligible reply. If the completion reason reports a token limit, increase **Max output tokens** and ask again. Keep the same budget for lookup. Look up the same question for an **Exact hit**, then `What is AWS Bedrock?` for a **Semantic hit** when the embedding service is configured. A model-only hit returns the saved answer without citations; it does not fact-check it.
 2. In [Knowledge Base](http://127.0.0.1:5173/knowledge-base), upload the unmodified [Bedrock Cache Lab fixture](../../examples/cache-bedrock-activities.md), click **Run**, and wait for its index. Select that document in Cache Lab, keep **Top passages** at `1` and **Rerank** off, and use the seeded Document selection prompt. For this fixture, choose `qwen2.5:0.5b` in Models. Click **Load fixture question** and **Ask with cache**. The first request for `What does the document say about Affected services?` misses, loads the generator if needed, and generates a cited answer listing Amazon Bedrock, Amazon OpenSearch Service, and AWS Lambda. An extractive fallback is not cached.
 3. Use **Lookup only** on the exact question, then on `What do the documents say about Affected services?`. Both hits return the answer and original citations. Try `What does the document say about Affected services today?`; the time qualifier should cause a miss. **Fixture audit** checks these three labeled questions without warming the cache. Use **Ask with cache** on a hit to inspect its trace: retrieval and generation are skipped and the decision links to the original run.
 4. Choose another indexed document and ask a specific question answered by that source. No hash approval is required. A validated generated answer can warm its own cache, separate from the fixture and model-only answers.
@@ -74,5 +79,5 @@ The [cache migration](../../infra/migrations/0008_semantic_cache.sql) adds revis
 **Tools used:** Redis for expiring answers, Qdrant and Ollama embeddings for candidate search, PostgreSQL for revisions, and FastAPI with React/TypeScript for Cache Lab.
 
 - **Find and validate a hit:** The [cache service](../../packages/caching/service.py) tries an exact key before looking up semantic neighbors. [Eligibility rules](../../packages/caching/eligibility.py) check eligible question shapes and sensitive text. The service also checks scope, version lineage, and citation validity before allowing reuse.
-- **Store and invalidate:** The [cache store](../../packages/caching/store.py) bounds the Redis entries and their lifetimes. The [cache migration](../../infra/migrations/0008_semantic_cache.sql) tracks revisions by scope; advancing a revision makes earlier answers in that scope ineligible even before their TTL expires.
+- **Store and invalidate:** The [cache store](../../packages/caching/store.py) bounds the Redis entries and their lifetimes. The cache tables and functions in the [baseline schema](../../infra/migrations/0001_baseline.sql) track revisions by scope; advancing a revision makes earlier answers in that scope ineligible even before their TTL expires.
 - **Explore decisions:** The [cache API](../../apps/api/cache.py) exposes lookup, statistics, and invalidation to [Cache Lab](../../apps/web/src/cache-lab.tsx). Lookup can inspect a miss without running inference.

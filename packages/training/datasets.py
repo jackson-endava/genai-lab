@@ -5,7 +5,7 @@ from io import BytesIO
 from json import loads
 from pathlib import Path, PurePosixPath
 from re import fullmatch
-from typing import Literal
+from typing import Annotated, Literal
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 from zlib import error as CompressionError
 
@@ -18,6 +18,8 @@ from packages.core.settings import ROOT
 Kind = Literal["classifier", "adapter"]
 Modality = Literal["text", "image"]
 DatasetFormat = Literal["auto", "json", "jsonl", "csv", "tsv", "parquet", "image-zip"]
+TextMode = Literal["paired", "messages", "continuation"]
+DatasetField = Annotated[str, Field(min_length=1, max_length=256)]
 FIXTURES = {"classifier": "aws-topics-v1.json", "adapter": "aws-format-v1.json"}
 TEXT_EXAMPLE = "pii-detection-v1.json"
 MAX_LEGACY_BYTES = 10 * 1024 * 1024
@@ -52,7 +54,7 @@ class DatasetSplit(BaseModel):
 class DatasetImport(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
     format: DatasetFormat = "auto"
     train_rows: str | None = Field(default=None, max_length=256)
     validation_rows: str | None = Field(default=None, max_length=256)
@@ -62,6 +64,10 @@ class DatasetImport(BaseModel):
     split_field: str | None = Field(default=None, max_length=256)
     license: str | None = Field(default=None, max_length=80)
     test_rows: str | None = Field(default=None, max_length=256)
+    text_mode: TextMode | None = None
+    context_field: str | None = Field(default=None, max_length=256)
+    input_fields: list[DatasetField] | None = Field(default=None, min_length=1, max_length=8)
+    context_fields: list[DatasetField] | None = Field(default=None, min_length=1, max_length=8)
 
     def for_file(self, filename: str) -> "DatasetImport":
         formats = {".json": "json", ".jsonl": "jsonl", ".ndjson": "jsonl", ".csv": "csv",
@@ -71,7 +77,28 @@ class DatasetImport(BaseModel):
 
     @property
     def digest(self) -> str:
-        return hashlib.sha256(self.model_dump_json(exclude={"test_rows"} if self.test_rows is None else None).encode()).hexdigest()
+        legacy_defaults = {name for name in ("test_rows", "text_mode", "context_field", "input_fields", "context_fields")
+                           if getattr(self, name) is None}
+        return hashlib.sha256(self.model_dump_json(exclude=legacy_defaults).encode()).hexdigest()
+
+    @property
+    def check_roles(self) -> bool:
+        return self.schema_version == 2 or self.input_fields is not None or self.context_fields is not None
+
+
+class PreviewRow(BaseModel):
+    input: str
+    target: str
+
+
+class DatasetCheck(BaseModel):
+    schema_version: Literal[1] = 1
+    mapping: DatasetImport
+    record_paths: list[str] = Field(default_factory=list)
+    fields: list[str] = Field(default_factory=list)
+    sampled_rows: int = 0
+    examples: list[PreviewRow] = Field(default_factory=list)
+    problem: str | None = None
 
 
 def dataset_directory(root: Path) -> Path:

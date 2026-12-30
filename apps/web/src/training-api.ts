@@ -4,8 +4,13 @@ import type { Problem } from './api';
 export type TrainingKind = 'classifier' | 'adapter';
 export type Modality = 'text' | 'image';
 export type DatasetFormat = 'auto' | 'json' | 'jsonl' | 'csv' | 'tsv' | 'parquet';
-export type DatasetImport = { format: DatasetFormat; train_rows?: string; validation_rows?: string; test_rows?: string;
-  input_field?: string; target_field?: string; split_field?: string; license?: string };
+export type DatasetTextMode = 'paired' | 'messages' | 'continuation';
+export type DatasetImport = { schema_version?: 1 | 2; format: DatasetFormat; text_mode?: DatasetTextMode | null; train_rows?: string | null;
+  validation_rows?: string | null; test_rows?: string | null; input_field?: string | null; target_field?: string | null;
+  context_field?: string | null; input_fields?: string[] | null; context_fields?: string[] | null;
+  split_field?: string | null; license?: string | null };
+export type DatasetCheck = { schema_version: 1; mapping: DatasetImport; record_paths: string[]; fields: string[]; sampled_rows: number;
+  examples: { input: string; target: string }[]; problem: string | null };
 export type DatasetSplit = { mode: 'percentages'; train: number; validation: number; test: number } | { mode: 'provided' };
 export type Setting = 'seed' | 'epochs' | 'learning_rate' | 'base_epochs' | 'base_learning_rate' | 'batch_size' | 'max_tokens' | 'lora_rank';
 type BaseChoice = { base_model_id?: string };
@@ -69,6 +74,13 @@ export async function renameTrainingArtifact(id: string, displayName: string): P
 
 export async function checkHubModel(body: HubCheckInput, signal: AbortSignal): Promise<HubCompatibility> {
   return (await request(`${root}/hub/check`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })).json();
+}
+
+export async function checkTrainingDataset(file: File, mapping: DatasetImport, signal: AbortSignal): Promise<DatasetCheck> {
+  const sample = file.slice(0, 512 * 1024);
+  const query = new URLSearchParams({ filename: file.name, mapping: JSON.stringify(mapping), partial: String(sample.size < file.size) });
+  return (await request(`${root}/datasets/check?${query}`, { method: 'POST', body: sample, signal,
+    headers: { 'Content-Type': 'application/octet-stream' } })).json();
 }
 
 export function changeTrainingArtifact(id: string, action: 'approve' | 'import' | 'delete') {

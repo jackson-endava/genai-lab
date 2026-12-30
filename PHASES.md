@@ -1,10 +1,14 @@
 # Phases
 
-Start with [Phase 01](phases/01-local-infrastructure/README.md) and work through the guides in order. Each phase explains a new GenAI concept and builds on the same local setup. A status of `verified` requires running the real local walkthrough and recording its results. Do not advance while the previous phase has an open gate. See [verification evidence](IMPLEMENTATION_STATUS.md).
+Start with [Phase 01](phases/01-local-infrastructure/README.md) and work through the guides in order. Each phase introduces a new GenAI concept in the same application. The **Requires** column tells you what should already work before you start. A status of `verified` refers to the scoped local walkthrough, not every available model or setup. See the [verification evidence](IMPLEMENTATION_STATUS.md#evidence) for what was run and what was not.
 
-Run the commands from the same project root and keep configuration in its root `.env`. Use a phase guide to learn the feature and see an expected result or the [workflow index](WORKFLOWS.md) to look up a particular action later. Optional components are enabled only by the phases that need them.
+Run commands from the directory containing the [Makefile](Makefile) and keep machine-specific settings in its root `.env`. Keep the same data stores and artifact directories unless a walkthrough calls for a disposable lab. Use the phase guide for prerequisites and an expected result, and the [workflow index](WORKFLOWS.md) to look up a task later.
 
-The workbench ships all phases together, so it may show controls you have not configured or learned yet. Each walkthrough covers the feature introduced in that phase. Check **Limits and Defaults** in each guide for settings that affect the exercise. Follow **Use in Chat and Traces** where applicable, and use **Next** for connections that come later.
+The first `make migrate` creates the [shared PostgreSQL baseline](README.md#postgresql-baseline) for all ten phases. The phase order is the learning order, not a series of separate databases or SQL upgrades.
+
+The workbench ships all phases together, so it may show controls you have not configured yet. In each guide, follow setup first, run the walkthrough, and compare the result with the exit check. **Limits and Defaults** explains constraints; **Use in Chat and Traces** connects the feature to a real request where applicable. **Next** points to the feature that builds on it.
+
+Already running the lab? Use [Workflows](WORKFLOWS.md#common-paths) to find a task or the [read-only Operations walkthrough](phases/10-unified-observability/README.md#use-in-chat-and-traces) to inspect saved results. Use a disposable lab for examples that change active versions, delete data, or simulate a failure.
 
 | Phase | Requires | Status | Exit evidence |
 | --- | --- | --- | --- |
@@ -14,9 +18,9 @@ The workbench ships all phases together, so it may show controls you have not co
 | [04 Advanced RAG](phases/04-advanced-rag/README.md) | 03 | `verified` | A pulled Ollama chat tag directly reranked indexed passages. Document Chat generated explanations from one passage with exact citation offsets; replacement, deletion, and purge excluded stale versions. |
 | [05 Prompt Lifecycle](phases/05-prompt-lifecycle/README.md) | 04 | `verified` | Local checks covered prompt comparison, pinned traces, promotion, rollback, and RAG with the System prompt alone. |
 | [06 Evaluations](phases/06-evaluations/README.md) | 05 | `verified` | The worker ran automatic and manual Ollama comparisons, pinned dataset defaults, and froze RAG evidence for all-document and one-document scopes without promotion. |
-| [07 Semantic Cache](phases/07-semantic-cache/README.md) | 06 | `verified` | Exact and semantic hits skipped inference. The formerly unapproved document generated a cited answer, then returned it unchanged on scoped lookup and repeat. |
-| [08 Fine-Tuning](phases/08-fine-tuning/README.md) | 07 | `verified` | Bundled and checked public causal text bases trained on CPU. Model Lab accepts mapped datasets, runs one job at a time, and scores validation and test separately. An approved version generated a Chat reply with its artifact digest in the trace. |
+| [07 Semantic Cache](phases/07-semantic-cache/README.md) | 06 | `verified` | Exact and semantic hits skipped inference. An indexed upload generated a cited answer and returned it unchanged on scoped lookup and repeat. |
+| [08 Fine-Tuning](phases/08-fine-tuning/README.md) | 07 | `verified` | Bundled and checked public causal text bases trained on CPU. Model Lab previews mapped JSON, runs one job at a time, and scores validation and test separately. An approved version generated a Chat reply with its artifact digest in the trace. |
 | [09 Guardrails](phases/09-guardrails/README.md) | 08 | `verified` | Local checks covered policy comparison and promotion, Redis invalidation, blocked retrieval and inference, redacted Ollama output, and saved Chat policy spans. |
 | [10 Unified Observability](phases/10-unified-observability/README.md) | 09 | `verified` | Fresh local service volumes run the integrated workbench and preserve exact version lineage across replay and restart. |
 
-Planning docs and empty directories are not implementation. Each phase guide names the code owner, workflow, and planned verification before implementation begins.
+For maintainers, keep changes in phase order. Each guide links its implementation and workflow; record new verification and its limits before closing a phase gate.

@@ -7,16 +7,17 @@
 Complete [Phase 04](../04-advanced-rag/README.md). Keep your existing Ubuntu prerequisites, dependencies, and local Ollama tags. No new package, model, or cloud account is required. Run these commands from the project root (where the [Makefile](../../Makefile) is). Before starting the API and worker, check the project-root `.env` for the working Phase 04 settings. Use your installed Ollama chat tag for local trials. The worker and API still need matching embedding settings for document trials.
 
 ```bash
-make up migrate
+make up
+make migrate
 ```
 
-The [migration](../../infra/migrations/0006_prompt_lifecycle.sql) seeds Chat and Document selection v1 without changing their existing behavior. Restart `make api` and `make web` in separate terminals. In manual worker mode, run `make worker` in a third terminal for document indexing. Check **Prompt registry** under [Infrastructure](http://127.0.0.1:5173/operations/infrastructure), then open [Prompt Lab](http://127.0.0.1:5173/prompt-lab).
+The [seed migration](../../infra/migrations/0002_seed_defaults.sql) initializes the Chat and Document selection prompts on a fresh lab. Rerunning `make migrate` does not reset a prompt you have promoted. Restart `make api` and `make web` in separate terminals. In manual worker mode, run `make worker` in a third terminal for document indexing. Check **Prompt registry** under [Infrastructure](http://127.0.0.1:5173/operations/infrastructure), then open [Prompt Lab](http://127.0.0.1:5173/prompt-lab).
 
 ## Versions, Trials, and Decisions
 
 | Action | Use it to | Effect on live Chat |
 | --- | --- | --- |
-| **Save draft** | Record an editable idea as a version. Further changes are saved as another version. | None; no comparison is queued. |
+| **Save draft** | Save an immutable snapshot without submitting it for review. Select it as the starting point for any further edits. | None; no comparison is queued. |
 | **Save candidate** / **Submit candidate** | Put a version up for review. Check **Request evaluation** to queue the selected route's dataset comparison. | None until promotion. |
 | **Compare** | Preview both rendered templates and their diff with the same trial values. | None; it does not call the model. |
 | **Run both versions** | Send the same message to the selected model under each template. For documents, choose a **Trial document** to narrow scope. | None; these are pinned, unscored runs. |
@@ -33,9 +34,9 @@ Choose **Chat** to edit System guidance or **Document selection** to edit the op
 
 ## Local Walkthrough
 
-1. Pick **Chat** or **Document selection** in [Prompt Lab](http://127.0.0.1:5173/prompt-lab). In **Edit new version**, click **Load AWS example** or paste the template and schema below. The example fills the editor without saving or activating anything. Owner and change note are required; leave model tags blank to use any selected model.
-2. Clear **Request evaluation** for this walkthrough, then click **Save candidate**, or **Save draft** followed by **Submit candidate**. Saved versions and the rendered preview are read-only by design. Change the template or defaults in **Edit new version** and save again. **Trial values** only shows inputs for declared variables, so a version with `{}` in its schema has no values to change. Leave fields blank to use the saved defaults.
-3. Enter the example trial value and click **Compare**. Check the diff and rendered templates, then enter the trial message and click **Run both versions**. In the candidate's **Trace**, select **Render prompt** to see its version ID, `Pinned trial`, and rendered character count. Neither the trial nor the comparison changes the active version.
+1. Pick **Chat** or **Document selection** in [Prompt Lab](http://127.0.0.1:5173/prompt-lab). The toolbar shows the active version; **Prompt versions** selects the version you are reviewing or copying. Confirm the number in **New version from** before editing. Click **Load AWS example** or paste the template and schema below. Loading an example does not save or activate it. **Owner** and **Change note** are required; leave **Allowed model tags** blank to use any selected model.
+2. Clear **Request evaluation** for this walkthrough, then click **Save candidate**, or **Save draft** followed by **Submit candidate**. Saved versions are read-only. Edit the template or its defaults in the new-version form and save again to create a separate version. **Trial values** shows only declared variables. Leave them blank to use the saved defaults.
+3. Select the candidate. Enter the example trial value and click **Compare**. Check the diff and rendered templates, then enter the trial message in **Local trial** and click **Run both versions**. If you change a trial value, click **Compare** again before approving or running the trial. In the candidate's trace, select **Render prompt** to see its version ID and rendered character count. Neither comparison changes the active version.
 4. To change the live prompt, **Approve**, then **Promote**. Chat uses the new version and its saved defaults when the corresponding **Use system prompt** or **Use document prompt** toggle is on. Chat has no version picker. To undo the promotion, select the previously active version in Prompt Lab and click **Roll back**. Confirm that a later Chat trace shows the restored version.
 
 ## Use in Chat and Traces
@@ -93,5 +94,5 @@ Use `AWS document answer guidance` for the change note. Try `service names liste
 **Tools used:** Python and Pydantic for template validation, PostgreSQL for versions and lifecycle events, FastAPI, and React/TypeScript.
 
 - **Render a version:** [Prompt contracts and renderer](../../packages/prompts/contracts.py) validate declared variables, apply saved defaults or trial values, and compare two rendered templates without calling a model.
-- **Control the active version:** The [registry schema](../../infra/migrations/0006_prompt_lifecycle.sql) separates saved versions from the active pointer. The [prompt store](../../packages/prompts/store.py) records draft and candidate transitions, ties approval to the active revision, and updates the pointer only on promotion or rollback. It also records a comparison request when requested on candidate submission.
+- **Control the active version:** The prompt registry in the [baseline schema](../../infra/migrations/0001_baseline.sql) separates saved versions from the active pointer. The [prompt store](../../packages/prompts/store.py) records draft and candidate transitions, ties approval to the active revision, and updates the pointer only on promotion or rollback. It also records a comparison request when requested on candidate submission.
 - **Try it without promotion:** The [Prompt Lab UI](../../apps/web/src/prompt-lab.tsx) calls the [registry routes](../../apps/api/prompts.py) for lifecycle actions and uses the existing Chat stream for pinned trials.

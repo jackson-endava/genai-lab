@@ -1,14 +1,16 @@
 # Local Agentic AI Lab — Implementation Specification
 
-**Status:** Implementation-ready project brief  
-**Primary audience:** AI coding agents, solution architects, and developers  
-**Target environment:** Ubuntu Linux (native services and/or Docker Compose); hardware-neutral configuration  
-**Constraint:** Local-first, open-weight models and open-source software; optional remote model API; no mandatory paid cloud inference or AWS account  
-**Primary use case:** AWS Bedrock Documentation Q&A and agentic learning workbench  
-**Priority:** Learn architecture, observe every stage, and demonstrate functionality; accuracy, latency, and throughput are secondary.
-**Documentation rule:** No workstation-specific GPU/VRAM declarations in code, comments, examples, generated docs, or UI copy.
+- **Purpose:** Product and architecture specification.
+- **Primary audience:** Learners, solution architects, and maintainers.
+- **Target environment:** Ubuntu Linux (native services and/or Docker Compose); hardware-neutral configuration.
+- **Constraint:** Local-first, open-weight models and open-source software; optional remote model API; no mandatory paid cloud inference or AWS account.
+- **Primary use case:** AWS Bedrock documentation Q&A and agentic learning workbench.
+- **Priority:** Learn architecture, observe every stage, and demonstrate functionality; accuracy, latency, and throughput are secondary.
+- **Documentation rule:** No workstation-specific GPU/VRAM declarations in code, comments, examples, generated docs, or UI copy.
 
 > **Instructions to an implementing agent:** Treat this file as the source-of-truth product and architecture specification. Build incrementally in the prescribed phase order. Do not silently drop requirements, claim stub features are implemented, or assume access to GPUs, paid APIs, cloud accounts, or external connectors. Before implementing, inspect the repository, document assumptions, and produce a phase plan. Verify changes by running the local application directly. Keep a feature matrix with statuses `not_started`, `stubbed`, `implemented`, and `verified`. If a decision is unspecified, choose a simple local-first default and document it.
+
+For the current setup and controls, start with the [README quick start](README.md#quick-start) and the [phase roadmap](PHASES.md). This specification describes required behavior and optional extensions; [Implementation Status](IMPLEMENTATION_STATUS.md#evidence) records what was exercised. For code ownership and process boundaries, see [Architecture](docs/architecture.md).
 
 ## 1. Vision and non-goals
 
@@ -233,21 +235,25 @@ Provide a UI for baseline/candidate comparison, individual failures, diffed trac
 
 Let learners select a bundled causal text profile or confirm a compatible public Hugging Face checkpoint before setting model-specific hyperparameters. Offer the synthetic PII detection exercise and licensed text uploads. Pin the base, dataset, import mapping, and train/validation/test plan per run. Train one model at a time in the optional worker and record loss, checkpoints, and comparisons against the base on separate held-out splits. Prefer a CPU demonstration. Preserve model cards, export, rename, and approval; approval makes a version selectable in Chat without changing the current model.
 
-Allow compatible public safetensors checkpoints and local text dataset uploads up to 10 GiB each. Keep large payloads on local disk. Let users map their own record layouts and fields without adopting the bundled dataset schema. Compatibility and available hardware still govern training and serving.
+Allow compatible public safetensors checkpoints up to 5 GiB and local text dataset uploads up to 10 GiB. Keep large payloads on local disk. Preview a bounded JSON sample, suggest its record layout and fields, and let users override the mapping or choose supervised pairs, chat messages, or text continuation. For supervised pairs, allow ordered input and context fields but reject paths that overlap each other or the single target. The worker validates the full pinned input. Model compatibility and available hardware still govern training and serving.
 
 ## 12. UI information architecture
 
 | Screen | Essential features |
 |---|---|
-| Chat & Trace Explorer | Active model display, prompt selection, citations, streaming, real-time node graph, span details, skipped/failed/retried nodes |
+| Chat & Traces | Active model display, prompt selection, citations, streaming, live graph and table, span details, saved trace lookup |
 | Knowledge Base | Upload, folder sync, version history, hash diff, chunks, embedding/index status, deletion and reindex trace |
 | Retrieval Lab | Query, dense vs sparse results, RRF, rerank scores, parent expansion, config comparison |
 | Prompt Lab | Templates, variables, versions, diffs, baseline/candidate evaluation, promote/rollback |
 | Cache Lab | Exact/semantic candidates, scores, gates, hit/miss, TTL, invalidation lineage |
 | Governance Studio | Denied topics, word/regex filters, policy versions, test console, false-positive analysis, per-run Chat policy trace |
 | Evaluation Studio | Datasets, runs, metrics, side-by-side outputs, regression diff, export |
-| Model & Training Lab | Installed model inventory and load/unload in Models; checked training bases, text datasets, comparisons, model cards, version approval and deletion in Model Lab |
-| Operations | Service health, logs (sanitized), job queue, storage/index versions, replay and failures |
+| Models | Installed model inventory and load/unload by role, plus approved trained models for Chat |
+| Model Lab | Checked training bases, text datasets, comparisons, model cards, version approval and deletion |
+| Operations | Workflow history, sanitized exports, versions, comparisons, replay and failures |
+| Infrastructure | Readiness and dependency details, distinct from failure to reach the status endpoint |
+
+Use the same names in UI controls, workflow guides, and phase walkthroughs. Label loading, empty, unavailable, and completed states distinctly. Keep a result tied to the inputs or version that produced it, and distinguish inspection and preview from actions that run work or change live state.
 
 Every significant action must create a backend workflow run and visible trace. Use React Flow for visual graphs; clicking a node opens its config, inputs, outputs, artifacts, timing, and status. Offer accessible list/table alternatives. UI must clearly label simulated fixtures, approximate metrics, and unavailable services. For document create/update/delete, prompt edit/compare/promote/rollback, evaluation dataset/run changes, cache invalidation, guardrail policy edits, and adapter changes, show a dedicated **before → workflow stages → after** view, live event progress, version diff, affected downstream components, failure/retry, and relevant re-evaluation/invalidation. Every page must have a short maintained workflow Markdown linked from the UI help area.
 

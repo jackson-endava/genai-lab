@@ -357,6 +357,7 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
   function prepare(action: Omit<PendingAction, 'key'>) {
     setPending({ ...action, key: crypto.randomUUID() });
     setActionError('');
+    preparation.current?.focus();
   }
 
   function prepareRechunk(mode: ChunkMode) {
@@ -364,7 +365,6 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
       `Change the default to ${chunkModes[mode]}? Every active source will be rechunked and re-embedded. The default changes only after verification.`,
     )) return;
     prepare({ label: 'Rechunk Knowledge Base', target: chunkModes[mode], execute: key => rechunk(mode, key) });
-    preparation.current?.focus();
   }
 
   function prepareFlush() {
@@ -372,7 +372,6 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
     if (confirmation === null) return;
     if (confirmation !== 'DELETE ALL') { setActionError('Type DELETE ALL exactly to prepare this action.'); return; }
     prepare({ label: 'Flush Knowledge Base', target: 'All documents and versions', execute: key => flush(confirmation, key) });
-    preparation.current?.focus();
   }
 
   async function runPending() {
@@ -391,7 +390,7 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
 
   return <>
     <header className="page-heading">
-      <div><p className="eyebrow">Workbench</p><h1>Knowledge base</h1></div>
+      <div><p className="eyebrow">Workbench</p><h1>Knowledge Base</h1></div>
       <div className="document-actions">
         <button className="button" onClick={() => prepare({ label: 'Scan inbox', execute: scan })} disabled={actionsLocked}>
           <FolderSync size={16} /> Scan inbox</button>
@@ -399,7 +398,13 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
         <input ref={input} hidden type="file" aria-label="Choose a document" accept=".pdf,.txt,.md,.markdown" onChange={event => {
           const file = event.target.files?.[0];
           event.target.value = '';
-          if (file) prepare({ label: 'Upload', target: file.name, execute: key => upload(file, key) });
+          if (!file || actionsLocked) return;
+          if (file.size === 0 || file.size > 10 * 1024 * 1024) {
+            setPending(null);
+            setActionError('Choose a nonempty document of at most 10 MiB.');
+            return;
+          }
+          prepare({ label: 'Upload', target: file.name, execute: key => upload(file, key) });
         }} />
       </div>
     </header>
@@ -420,7 +425,7 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
       <section ref={sourceHeading} tabIndex={-1} className="surface document-panel" aria-label="Document sources">
         <div className="panel-heading"><h2><FileText size={17} /> Sources</h2><div className="document-actions">
           <label className="document-filter"><input type="checkbox" checked={includeDeleted}
-            onChange={event => setIncludeDeleted(event.target.checked)} /> Deleted</label>
+            onChange={event => setIncludeDeleted(event.target.checked)} /> Include deleted</label>
           <button className="icon-button" title="Refresh knowledge base" aria-label="Refresh knowledge base" onClick={() => {
             setRevision(current => current + 1); setTraceRevision(current => current + 1);
           }}><RefreshCw size={15} /></button></div></div>
@@ -439,7 +444,7 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
           onReindex={() => prepare({ label: 'Reindex', target: currentDetails.document.name, execute: key => reindex(documentId, key) })}
           onVersion={versionId => inspectSource(documentId, versionId)} onDelete={() => {
             if (window.confirm('Prepare to delete this source from the active registry? Its history and any inbox file will be kept.')) {
-              prepare({ label: 'Delete', target: currentDetails.document.name, execute: key => remove(documentId, key) });
+              prepare({ label: 'Delete source', target: currentDetails.document.name, execute: key => remove(documentId, key) });
             }
           }} />}
       </section>
@@ -458,7 +463,8 @@ export function KnowledgeBase({ retrieval, retrievalError, onRefresh }: {
             target: chosenJob, execute: key => retry(chosenJob, key) })}
           onOpen={setPickedJob} onInspect={(nextId, versionId) => {
             inspectSource(nextId, versionId); sourceHeading.current?.focus();
-          }} /> : <p className="quiet padded" role="status">{chosenJob ? jobError ? 'Job unavailable' : 'Loading job...' : 'No sync jobs'}</p>}
+          }} /> : <p className="quiet padded" role="status">{chosenJob ? jobError ? 'Job unavailable' : 'Loading job...' :
+            inventory ? 'No document jobs yet' : loadError ? 'Jobs unavailable' : 'Loading jobs...'}</p>}
       </section>
     </div>
     <KnowledgeStorage settings={retrieval} settingsError={retrievalError} revision={revision} locked={maintenanceLocked}

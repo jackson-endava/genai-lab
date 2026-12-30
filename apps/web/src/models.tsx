@@ -105,10 +105,10 @@ export function Models({ chat, selected, modelError, onSelect, onRefresh }: {
         <div className="model-bar">
           <span className="model-icon"><Cpu size={18} /></span>
           <div className="model-selection">
-            <label htmlFor="active-chat-model">{chat?.provider === 'api' ? 'Model API' : 'Ollama'} <span>/ Chat model</span></label>
+            <label htmlFor="active-chat-model">Active chat model{chat && <span> / {chat.provider === 'api' ? 'Model API' : 'Ollama'}</span>}</label>
             <div className="select-wrap">
               <select id="active-chat-model" value={baseSelected} disabled={!baseModels.length} onChange={event => onSelect(event.target.value)}>
-                <option value="" disabled>{baseModels.length ? 'Select an installed model' : modelError ? 'No model available' : 'Checking availability...'}</option>
+                <option value="" disabled>{baseModels.length ? 'Select a chat model' : modelError || chat ? 'No model available' : 'Checking availability...'}</option>
                 {baseModels.map(model => <option key={model.name} value={model.name}>{model.label ?? model.name}</option>)}
               </select><ChevronDown size={14} aria-hidden="true" />
             </div>

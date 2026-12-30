@@ -1,6 +1,6 @@
 # Phase 09: Guardrails
 
-**Goal:** Compare and activate versioned input and output policies, then inspect how they change Chat and cache decisions. See [implementation evidence](../../IMPLEMENTATION_STATUS.md).
+**Goal:** Compare and activate versioned input and output policies, then inspect how they change Chat and cache decisions. **Status:** See [local policy and trace evidence](../../IMPLEMENTATION_STATUS.md).
 
 ## Set Up
 
@@ -12,7 +12,7 @@ make up
 make migrate
 ```
 
-Restart `make api` and any standalone `make worker` so serving and evaluation load the policy gate. Run `make web` if needed. The [migration](../../infra/migrations/0014_guardrails.sql) initializes one permissive policy; loading the demo alone does not activate anything. Presidio uses installed recognizers without downloading a spaCy model.
+Restart `make api` and any standalone `make worker` so serving and evaluation load the policy gate. Run `make web` if needed. The [seed migration](../../infra/migrations/0002_seed_defaults.sql) initializes one permissive policy on a fresh database; loading the demo alone does not activate anything. Presidio uses installed recognizers without downloading a spaCy model.
 
 ## Design and Review a Rule
 
@@ -24,7 +24,7 @@ Restart `make api` and any standalone `make worker` so serving and evaluation lo
 | Injection indicator | Flag built-in phrases associated with attempts to change model instructions. | This is a lexical signal, not an assessment of meaning or a complete defense. |
 | JSON object | Check that model output is an object containing required fields. | This is an output-only shape check, not a validation of facts or meaning. |
 
-Choose an input or output stage and an action. **Allow** and **Log** permit delivery, **Redact** changes matched text, and **Hold for review** and **Block** withhold it. Preview with **Check decision** before saving cases; it shows actions and rule IDs, not the matched text. **Run comparison** checks the saved version against the active baseline. Only **Activate policy** with an approved passing comparison changes enforcement for new runs.
+Choose an input or output stage and an action. **Allow** and **Log** permit delivery, **Redact** changes matched text, and **Hold for review** and **Block** withhold it. Use **Check decision** with synthetic text to preview the selected saved version. It shows actions and rule IDs, not matched text. In **Policy comparison**, **Run comparison** checks the saved version against the active baseline. Neither action calls a language model or changes the live policy. Only **Activate policy** with an approved passing comparison changes enforcement for new runs.
 
 ## Limits and Defaults
 
@@ -34,15 +34,17 @@ Choose an input or output stage and an action. **Allow** and **Log** permit deli
 
 ## Local Walkthrough
 
+Use a disposable lab or keep the exercise at **Decision preview** and **Policy comparison** if others depend on your active policy. Activation changes future governed Chat runs and their cache lineage. Use only synthetic text when trying redaction.
+
 1. Optional: In [Cache Lab](http://127.0.0.1:5173/cache-lab), select **Model only** and use **Ask with cache** for `What is Amazon S3?`. Reuse the same settings and use **Lookup only**. Expect an exact hit once an eligible answer is stored.
-2. In [Governance Studio](http://127.0.0.1:5173/governance), choose **Load demo**, inspect the topic, injection, regex and PII rules, then **Save version**. The active version stays unchanged. With the saved version selected, enter the input `Discuss the restricted topic.` and choose **Check decision**. Expect **Block**. `Define restricted topic` is an exact exception and should allow. An output sample of `Contact learner@example.com.` should show **Redact** without echoing the address. To add your own literal redaction, choose **Word or phrase** and **Redact**, enter **Text to redact**, and optionally set **Replacement text**.
-3. Select **Run comparison** on the included synthetic cases. Inspect the expected, baseline, and candidate actions, missed blocks, and false blocks. Against the initial permissive policy the sample expects 2/6 baseline and 6/6 candidate action matches. Check **Approve policy** and select **Activate policy**. On an already customized lab, observed baseline results can differ.
+2. In [Governance Studio](http://127.0.0.1:5173/governance), choose **Load demo**, inspect the topic, injection, regex, and PII rules, then **Save version**. The active version stays unchanged. Confirm the saved **Policy version** and the **Selected** number in **Decision preview**. Enter the input `Discuss the restricted topic.` and choose **Check decision**. Expect **Block**. `Define restricted topic` is an exact exception and should allow. An output sample of `Contact learner@example.com.` should show **Redact** without echoing the address. To add your own literal redaction, choose **Word or phrase** and **Redact**, enter **Text to redact**, and optionally set **Replacement text**.
+3. In **Policy comparison**, select **Run comparison** on the included synthetic cases. Inspect both versions' actions alongside the expected actions, and check missed and false blocks. Against the initial permissive policy the sample expects 2/6 baseline and 6/6 candidate action matches. Check **Approve policy v…** and select **Activate policy**. Check the **Active policy** label in the page header. If the active revision changes during review, run a new comparison. On an already customized lab, observed baseline results can differ.
 4. In [Chat](http://127.0.0.1:5173/chat), leave **Use governance** on and submit `Discuss the restricted topic.`. No answer should appear with the demo policy active. Follow the policy decisions as described below. Ask `What is Amazon EC2?` with governance on to see a permitted run reach **Output policy** before delivery.
 5. If you warmed a cache entry, repeat the original read-only lookup. It should miss under the new policy revision; the **Invalidations** table records `policy:active`. To restore a previous policy, select it, compare against the current active policy using appropriate labeled cases, then approve and activate it as a new revision.
 
 ## Use in Chat and Traces
 
-With **Use governance** on, the active policy applies to the next request, regardless of the selected local model. In **Run trace**, select **Input policy** for the decision, rule ID, and policy version. With **Use documents** and **Use cache** enabled, a blocked input should leave those downstream stages and **Generation** skipped. **Output policy** records the decision on a permitted run's reply. Choose **Governance Studio** from Chat to open that run's full trace, or pick a recent run in the studio.
+With **Use governance** on, the active policy applies to the next request, regardless of the selected local model. In **Run trace**, select **Input policy** for the decision, rule ID, and policy version. With **Use documents** and **Use cache** enabled, a blocked input should leave those downstream stages and **Generation** skipped. **Output policy** records the decision on a permitted run's reply. Choose **Governance Studio** from Chat to open that run, or select **Recent Chat runs** or paste the run ID in **Governance trace**. The trace shows the version recorded by the run, which can differ from the currently active version.
 
 ## Exit Checklist
 
@@ -59,5 +61,5 @@ With **Use governance** on, the active policy applies to the next request, regar
 **Tools used:** Python and Pydantic, bounded regex matching, Presidio's local PII recognizers, PostgreSQL, and FastAPI with React/TypeScript.
 
 - **Evaluate rules:** The [policy engine](../../packages/governance/policy.py) validates rules and applies the input or output detectors. It computes the decision separately from any redacted text, so trace details can report rule IDs and match counts without saving matched text.
-- **Review and activate:** The [policy store](../../packages/governance/store.py) uses the [policy schema](../../infra/migrations/0014_guardrails.sql) to save versions and labeled comparisons. Activation with explicit approval checks the current baseline and advances cache lineage in the same transaction.
+- **Review and activate:** The [policy store](../../packages/governance/store.py) uses the governance tables in the [baseline schema](../../infra/migrations/0001_baseline.sql) to save versions and labeled comparisons. Activation with explicit approval checks the current policy revision and advances cache lineage in the same transaction.
 - **Enforce and inspect:** With **Use governance** on, Chat pins the active policy and checks input before cache, retrieval, or inference, then checks any answer before delivery. The [policy API](../../apps/api/policies.py) exposes preview and activation, and [Governance Studio](../../apps/web/src/governance.tsx) shows the saved input and output decisions for a selected run.
