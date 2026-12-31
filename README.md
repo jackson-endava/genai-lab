@@ -48,6 +48,7 @@ Follow the [phase roadmap](PHASES.md) for the full sequence, or use [Workflows](
 - Keep the API and web server running in separate terminals. If you change `API_PORT`, pass the same value to `make api` and `make web`. Set `WEB_PORT` separately if needed and use the URL printed by the web server.
 - The API starts the shared worker for saved document jobs and evaluations. Run `make worker` for continuous inbox scanning or when `WORKFLOW_WORKER_MODE=manual`. Model Lab uses a separate training worker. Keep the API and any standalone workers on the same store and artifact settings. Restart the affected processes after changing the root `.env`.
 - To stop normally, use `Ctrl+C` in the native process terminals and run `make down` from the project root. Lab data stays in Compose volumes and the configured artifact directories. Ollama is managed separately. [Reset lab data](docs/workflows/operations.md#reset-lab-data) is a different, destructive action for disposable labs only.
+- Keep local settings, credentials, private uploads, and generated artifacts out of source control. Put custom inbox and artifact directories outside the checkout. The API, web server, and stores are intended for loopback access only; do not expose them to other users or the internet.
 
 ## PostgreSQL Baseline
 
@@ -111,7 +112,7 @@ Start with `qwen2.5:0.5b`, which was verified in Retrieval Lab. Any installed lo
 
 ### Optional Qwen3 Rerankers
 
-Qwen3 text rerankers use their generated `yes` or `no` verdict directly; the lab no longer requests token probabilities. The following registry tags are downloadable, but their weights have not been verified in this lab. Choose one and check **Load** and a retrieval comparison. The 4B and 8B tags require more memory and disk than the 0.6B tags.
+Qwen3 text rerankers use their generated `yes` or `no` verdict directly. Choose a compatible tag and verify it with **Load** and a retrieval comparison. The 4B and 8B tags require more memory and disk than the 0.6B tags.
 
 ```bash
 ollama pull dengcao/qwen3-reranker-0.6b:q8_0
@@ -122,11 +123,11 @@ ollama pull dengcao/qwen3-reranker-8b:q4_k_m
 ollama pull dengcao/qwen3-reranker-8b:q8_0
 ```
 
-### Upgrade Reranking
+### Troubleshoot Reranking
 
-- **`Put a reranking-capable llama-server on PATH`:** Restart the lab API and worker on the updated code. BGE and Jina encoders use a ranking head, not a text generator, and the Ollama interface used here cannot run that head. They may still appear as **Unavailable**. Replace their tag in `RERANKER_MODEL_NAME` or select a chat-capable tag under **Active reranker**. Do not install a second scorer for this walkthrough. The lab no longer reads `OLLAMA_MODELS`; leave Ollama's own configuration unchanged.
-- **`Ollama did not return both Qwen3 rerank token probabilities`:** Restart the lab API and worker and retry **Load**. If the updated app reports that the tag did not produce a yes/no verdict, use a local instruction-tuned chat tag instead. The app does not invent a judgment or silently fall back.
-- Switching the reranker does not require reindexing. The scoring protocol version changed, so rerun comparisons rather than trying to replay a run made with the retired scorer.
+- **Tag unavailable:** Check `ollama list` against the server in `LOCAL_MODEL_BASE_URL`. For an encoder-only or cloud tag, select a local instruction-tuned chat model or a compatible Qwen3 text reranker instead. The lab does not run a separate ranking server.
+- **Invalid judgment:** Try a different local instruction-tuned model if **Load** cannot obtain a valid result. The lab reports the scoring error rather than silently returning the original ranking.
+- Switching the reranker does not require reindexing. Rerun the comparison to see the new ranks and scoring revision.
 
 ## Technology Stack
 

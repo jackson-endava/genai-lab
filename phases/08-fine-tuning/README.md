@@ -8,13 +8,13 @@ The [synthetic PII dataset](../../training/datasets/pii-detection-v1.json) asks 
 
 Finish [Phase 07](../07-semantic-cache/README.md). From the project root (next to the [Makefile](../../Makefile)), use the existing Ubuntu, PostgreSQL, API, and web setup. PyTorch, Transformers and PEFT install into a separate virtualenv. The initial dependency install may need internet access, but bundled training needs no pretrained weights, cloud account, or accelerator. The [bundled datasets](../../training/datasets/) are original CC0-1.0 learning fixtures.
 
-Before starting the training worker, set optional values in the **root `.env`**. `TRAINING_DEVICE=auto` selects CPU with the bundled environment; `cpu` also works explicitly. `TRAINING_THREADS=1` bounds CPU threads. `TRAINING_DATA_DIR=training/adapters` is the default artifact directory. Use a dedicated local directory. `cuda` requires a separately provisioned compatible environment and is not needed for this phase.
+Before starting the training worker, set optional values in the **root `.env`**. `TRAINING_DEVICE=auto` and `TRAINING_DEVICE=cpu` both select CPU. `TRAINING_DEVICE=cuda` requires a compatible NVIDIA driver and a training environment with CUDA-enabled PyTorch; it fails if CUDA is unavailable. `TRAINING_THREADS=1` bounds CPU threads. `TRAINING_DATA_DIR=training/adapters` is the default artifact directory. Use a dedicated local directory.
 
 Install the training environment once. Use `make install-training` for a native Linux checkout. On Windows-mounted WSL, prefer `make install-training TRAINING_VENV="$HOME/.cache/genai-training"` to put the environment on native Linux storage. Set `TRAINING_VENV` to that directory in the root `.env` before starting `make api`, or pass it as an environment variable to `make api`.
 
-Run `make up` and `make migrate`, then run `make api` and `make web` in separate terminals. **Enable Model Lab** starts the isolated native training worker. For a terminal-only setup, `make training-worker` is still available; pass the same `TRAINING_VENV` when using a custom environment. The document worker does not load training dependencies.
+Run `make install-api` for the API dependencies, including the JSON preview reader. Run `make up` and `make migrate`, then run `make api` and `make web` in separate terminals. **Enable Model Lab** starts the isolated native training worker, and **Queue training** starts it when needed. For a terminal-only setup, run `make training-worker`; pass the same `TRAINING_VENV` when using a custom environment. The document worker does not load training dependencies.
 
-When upgrading an existing lab, run `make install-api` for the JSON preview reader and rerun `make install-training` against the configured training environment if its JSON or Parquet reader is missing. Run `make migrate` and restart the API and any standalone training worker. In the root `.env`, leave `TRAINING_HF_MAX_MIB` unset for the default `5120` (5 GiB) or set a lower value. Older higher settings are capped. Existing jobs keep their pinned datasets.
+In the root `.env`, leave `TRAINING_HF_MAX_MIB` unset for the default `5120` (5 GiB), or set a lower value. The lab caps checkpoint downloads at 5 GiB. Restart the API and any standalone training worker after changing these settings.
 
 ## Model Lab Actions
 
@@ -32,8 +32,8 @@ When upgrading an existing lab, run `make install-api` for the JSON preview read
 
 - **Base compatibility:** Hub training accepts public causal text checkpoints with built-in Transformers implementations and safetensors weights. The default and maximum download cap is 5 GiB (`TRAINING_HF_MAX_MIB=5120`). Encoder-only models, multimodal models, gated checkpoints, remote code, and Ollama GGUF tags are not supported for new training. A successful check does not guarantee sufficient RAM or disk space.
 - **Datasets:** Upload up to 10 GiB of JSON, JSON Lines, CSV, TSV, or Parquet. JSON and JSON Lines can supply input and target fields, chat messages, or text for continuation. The default split is 80% training, 10% validation, and 10% test; uploads can instead use named splits. Each group needs at least two distinct examples. Allow space in `TRAINING_DATA_DIR` for the file and temporary index. See [Dataset formats](../../docs/workflows/model-and-training.md#dataset-formats).
-- **Training and reports:** The bundled profiles prepare their tiny base offline using training data only. Fine-tuning uses LoRA internally; there is no separate training-method choice. Checkpoints save weights, not optimizer state. Metrics cover all rows in each held-out split, with up to 128 case details per split. This exercise does not measure general capability or PII detection reliability.
-- **Chat serving:** Approved text models serve one turn at a time on CPU. Chat's **Max tokens** is a serving budget, not the training token limit. Older classifier and image-model records remain inspectable but are not new training or Chat choices.
+- **Training and reports:** The bundled profiles prepare their tiny base offline using training data only. Fine-tuning uses LoRA with the recipe's default rank. Checkpoints save weights, not optimizer state. Metrics cover all rows in each held-out split, with up to 128 case details per split. This exercise does not measure general capability or PII detection reliability.
+- **Chat serving:** Approved causal text models serve one turn at a time on CPU. Chat's **Max tokens** is a serving budget, not the training token limit.
 
 ## Local Walkthrough
 
@@ -70,7 +70,7 @@ In [Models](http://127.0.0.1:5173/models), choose your version under **Approved 
 
 ## Coding
 
-**Tools used:** PyTorch, Transformers, PEFT, Pillow, and safetensors in an isolated Python environment; PostgreSQL for jobs and artifact metadata. Hugging Face Hub is optional for supported pretrained bases.
+**Tools used:** PyTorch, Transformers, PEFT, and safetensors in an isolated Python environment; PostgreSQL for jobs and artifact metadata. Hugging Face Hub supplies optional pretrained bases.
 
 - **Validate and pin the inputs:** The [dataset importer](../../packages/training/imports.py) creates a local row index and disjoint splits. The [Hub checker](../../packages/training/hub.py) checks compatibility and pins the revision before weights are downloaded. The [training store](../../packages/training/store.py) pins the dataset, mapping, split plan, and settings and serializes submissions.
 - **Train and compare:** The [training runtime](../../packages/training/runtime.py) starts the configured interpreter. The [training worker](../../packages/training/worker.py) loads the pinned inputs, and the [engine](../../packages/training/engine.py) fine-tunes the text model and compares reloaded weights on validation and test separately.

@@ -64,7 +64,7 @@ For the replay exercise, start with a fresh, governed Chat request with **Use ca
 - [x] Fresh local stores and schema, measured readiness, and Operations and Help served through the web proxy.
 - [x] Cited retrieval, paraphrase reuse, replacement, scoped invalidation, evaluation on the exact new version, and retirement.
 - [x] Reviewed prompt and policy changes, enforcement before inference, linked replay and scoped failure, and sanitized OTLP export.
-- [x] CPU training and reload comparisons ran locally. The original clean integration run reopened saved records after a Compose restart; the later text-model and Chat flow was verified separately in Phase 08.
+- [x] CPU text training, held-out reload and export, and approved-model Chat with the training worker stopped. Saved Operations runs and the model card reopened after a Compose restart.
 
 **API:** `GET /api/operations/runs` lists related history, `GET /api/operations/runs/{run_id}` opens one workflow, and `GET /api/operations/runs/{run_id}/otlp` exports its recorded spans. Start a confirmed Chat replay with `POST /api/runs/{run_id}/replay`. See [Operations](../../docs/workflows/operations.md) for scope and failure handling.
 

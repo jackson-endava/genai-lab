@@ -19,7 +19,7 @@
 | [Prompt Lab](workflows/prompt-lab.md) | 05-06; prompts, inference, API, and web | Version schema, approval and rollback, comparisons, trial and render tracing, or evaluation handoff changes. |
 | [Evaluation Studio](workflows/evaluations.md) | 06; evaluation, worker, inference, API, and web | Datasets, frozen inputs, scoring, triggers, progress, retries, or reports change. |
 | [Cache Lab](workflows/cache-lab.md) | 07; caching, inference, API, and web | Keys, eligibility, privacy, TTL, lineage, invalidation, audit, or trace changes. |
-| [Model and Training Lab](workflows/model-and-training.md) | 02, 04, 08; inference, retrieval, training, worker, API and web | Model inventory, local load state, datasets, training recipes, or artifact comparisons change. |
+| [Models and Model Lab](workflows/model-and-training.md) | 02, 04, 08; inference, retrieval, training, worker, API and web | Model inventory, local load state, text bases, dataset mapping, or artifact comparisons change. |
 | [Governance Studio](workflows/governance.md) | 09; governance, API, inference, caching, evaluation, and web | Detectors, versions, comparisons, activation, enforcement or policy trace fields change. |
 | [Operations](workflows/operations.md) | 10; observability, inference, API, web, and infra | Replay, exports, worker readiness, or cross-workflow joins change. |
 

@@ -45,7 +45,7 @@ All screens must show **real backend events**, not fabricated demonstration timi
 | M04 | Chunking | Fixed, semantic, hierarchical parent-child; preview boundaries and chunk provenance |
 | M05 | Embeddings | Local model, batch embedding, embedding version/dimension, migration and reindex |
 | M06 | Retrieval | Dense vectors, BM25/sparse lexical retrieval, metadata filters, RRF fusion, configurable top-k |
-| M07 | Reranking | Local cross-encoder/reranker, score comparison, selected evidence, optional disable |
+| M07 | Reranking | Optional Ollama text relevance judgments, score comparison, selected evidence |
 | M08 | RAG answering | Grounded generation, citations to source/page/section, abstention when insufficient evidence |
 | M09 | Semantic cache | Exact key, vector candidates, eligibility/equivalence validation, TTL, scoped invalidation, observability |
 | M13 | Guardrails | Denied topics, word/regex filters, PII detection, injection checks, input/output rules, policy versioning, review decisions |
@@ -57,18 +57,18 @@ All screens must show **real backend events**, not fabricated demonstration timi
 
 ## 4. Reference stack and local hardware strategy
 
-The reference options below describe the design space, not mandatory downloads. The maintained [setup](README.md#quick-start) uses a small installed Ollama chat tag. The [retrieval walkthrough](phases/04-advanced-rag/README.md) uses `all-minilm:22m` and can add an Ollama-pulled reranker. The [architecture](docs/architecture.md) describes the running components and distinguishes supported features from optional extensions.
+The [local setup](README.md#quick-start) uses a small installed Ollama chat tag. The [retrieval walkthrough](phases/04-advanced-rag/README.md) uses `all-minilm:22m` and can add an Ollama-pulled reranker. See the [architecture](docs/architecture.md) for process and storage ownership.
 
 - **UI:** React + TypeScript + React Flow; polished responsive information architecture, accessible graph nodes, status badges, detail drawers, filters, comparisons, timeline, progress indicators, empty/error states, and accessible tabular alternatives. Prioritize clarity over visual effects.
-- **API:** Python FastAPI, Pydantic models, REST + server-sent events (SSE) or WebSocket for live traces.
+- **API:** Python FastAPI, Pydantic models, REST requests, and server-sent events (SSE) for live traces.
 - **LLM runtime:** Ollama (or a compatible local runtime behind a provider adapter), plus an optional OpenAI-compatible remote API adapter; select providers only through explicit environment configuration.
 - **Primary generator:** a small quantized open-weight instruction model (for example a Qwen 3–4B class model); select an available tag after validating runtime compatibility. Allow larger models optionally through configuration, not hardware assumptions.
 - **Embedding model:** Qwen3-Embedding-0.6B or another installed Ollama embedding tag. Use Ollama's automatic GPU placement with CPU fallback.
 - **Reranker:** An installed local Ollama text model, including the same instruction model used for Chat or a compatible Qwen3 text reranker. The lab asks for a relevance judgment without a second inference runtime.
 - **Vector index:** Qdrant; **metadata and versions:** PostgreSQL; **cache:** Redis for exact cache plus Qdrant for semantic candidates; **files:** local filesystem.
-- **Document processing:** PyMuPDF for text PDFs; page rendering / local OCR or VLM for scanned PDFs.
-- **Guardrails:** deterministic policies plus Presidio and optional small classifiers. Do not assume classifiers are perfectly reliable.
-- **Fine-tuning:** PEFT / Transformers; optional Unsloth if GPU/software compatibility is verified.
+- **Document processing:** PyMuPDF extracts selectable PDF text; the lab also parses TXT and Markdown. Scan-only PDFs need OCR before upload.
+- **Guardrails:** Deterministic local rules and Presidio recognizers for supported PII types.
+- **Fine-tuning:** PyTorch, Transformers, and PEFT LoRA in an isolated worker, with CPU as the default.
 - **Observability:** Versioned local events and OpenTelemetry-compatible exports first. The optional loopback OpenTelemetry Collector runs in a separate Compose profile; no external tracing account is required.
 - **Packaging:** Ubuntu-first setup scripts and Docker Compose for databases/services; support native Ollama and optional native Python training. Do not require GPU passthrough to Docker if unnecessary.
 
@@ -208,7 +208,7 @@ Cache UI must display hit/miss, candidate scores, validation verdict, exact elig
 
 UI **Governance Studio** supports versioned policies containing:
 
-- Denied-topic categories with configured example phrases. Phase 09 matches the phrases lexically; a semantic classifier would be a separate detector.
+- Denied-topic categories matched lexically against configured phrases.
 - Blocked words/phrases, regex filters, and allowlist exceptions.
 - Input and output checks, PII detection/redaction, prompt-injection indicators, and structured-output validation.
 - Actions: `allow`, `block`, `redact`, `log`, `human_review`; configurable per rule and stage.
@@ -233,7 +233,7 @@ Provide a UI for baseline/candidate comparison, individual failures, diffed trac
 
 ## 11. Text model fine-tuning
 
-Let learners select a bundled causal text profile or confirm a compatible public Hugging Face checkpoint before setting model-specific hyperparameters. Offer the synthetic PII detection exercise and licensed text uploads. Pin the base, dataset, import mapping, and train/validation/test plan per run. Train one model at a time in the optional worker and record loss, checkpoints, and comparisons against the base on separate held-out splits. Prefer a CPU demonstration. Preserve model cards, export, rename, and approval; approval makes a version selectable in Chat without changing the current model.
+Let learners select a bundled causal text profile or confirm a compatible public Hugging Face checkpoint before setting model-specific hyperparameters. Offer the synthetic PII detection exercise and licensed text uploads. Pin the base, dataset, import mapping, and train/validation/test plan per run. Fine-tune one model at a time with LoRA in the optional worker and record loss, checkpoints, and comparisons against the base on separate held-out splits. Use CPU by default. Preserve model cards, export, rename, and approval; approval makes a version selectable in Chat without changing the current model.
 
 Allow compatible public safetensors checkpoints up to 5 GiB and local text dataset uploads up to 10 GiB. Keep large payloads on local disk. Preview a bounded JSON sample, suggest its record layout and fields, and let users override the mapping or choose supervised pairs, chat messages, or text continuation. For supervised pairs, allow ordered input and context fields but reject paths that overlap each other or the single target. The worker validates the full pinned input. Model compatibility and available hardware still govern training and serving.
 
@@ -257,14 +257,15 @@ Use the same names in UI controls, workflow guides, and phase walkthroughs. Labe
 
 Every significant action must create a backend workflow run and visible trace. Use React Flow for visual graphs; clicking a node opens its config, inputs, outputs, artifacts, timing, and status. Offer accessible list/table alternatives. UI must clearly label simulated fixtures, approximate metrics, and unavailable services. For document create/update/delete, prompt edit/compare/promote/rollback, evaluation dataset/run changes, cache invalidation, guardrail policy edits, and adapter changes, show a dedicated **before → workflow stages → after** view, live event progress, version diff, affected downstream components, failure/retry, and relevant re-evaluation/invalidation. Every page must have a short maintained workflow Markdown linked from the UI help area.
 
-## 13. Suggested API surface
+## 13. API surface
 
-These are initial contracts; formalize them as OpenAPI schemas with typed request/response models and error handling.
+These routes cover the main workbench workflows. The [FastAPI entry point](apps/api/main.py) and [route modules](apps/api/) define the typed request and response contracts.
 
 ```text
 GET    /api/health
 GET    /api/models
 POST   /api/chat
+GET    /api/runs                        # recent governed Chat runs
 GET    /api/runs/{run_id}
 GET    /api/runs/{run_id}/events         # SSE
 POST   /api/runs/{run_id}/replay
@@ -286,18 +287,18 @@ POST   /api/retrieval/compare
 
 GET    /api/prompts
 POST   /api/prompts/{name}/versions
-POST   /api/prompts/{name}/versions/{version}/evaluate
-POST   /api/prompts/{name}/versions/{version}/promote
+POST   /api/prompts/{name}/versions/{version_id}/compare
+POST   /api/prompts/{name}/versions/{version_id}/{action}
 POST   /api/prompts/{name}/rollback
 
 POST   /api/cache/lookup
-POST   /api/cache/store
 POST   /api/cache/invalidate
 GET    /api/cache/stats
 
 GET    /api/policies
 POST   /api/policies/versions
 POST   /api/policies/test
+POST   /api/policies/versions/{version_id}/comparisons
 POST   /api/policies/{version}/promote
 
 GET    /api/evaluations/datasets
@@ -305,12 +306,18 @@ POST   /api/evaluations/runs
 GET    /api/evaluations/runs/{id}
 GET    /api/evaluations/compare
 
+GET    /api/training/status
+POST   /api/training/hub/check
+POST   /api/training/datasets/check
 POST   /api/training/jobs
+POST   /api/training/jobs/upload
 GET    /api/training/jobs/{id}
-GET    /api/adapters
+GET    /api/training/artifacts
+POST   /api/training/artifacts/{artifact_id}/compare
+POST   /api/training/artifacts/{artifact_id}/approve
 ```
 
-For each mutating operation, define idempotency, authorization/scope, job status, validation errors, and emitted trace events. Long-running ingestion, evaluation, and training should be asynchronous jobs.
+Prompt version actions are `approve`, `promote`, and `reject`. Request an automatic evaluation when saving or submitting a candidate, or queue one in Evaluation Studio. Cache lookup is read-only; eligible Chat answers populate the cache. Long-running ingestion, evaluation, and training run as queued jobs.
 
 ## 14. Data model sketch
 
@@ -477,7 +484,7 @@ Seed a small legally redistributable or user-supplied AWS-focused document colle
 ## 20. Operational and safety guidelines
 
 - No required cloud services; downloading model weights/dependencies may require internet during setup.
-- Docker Compose profiles: `core`, `observability`, `training` (training may run natively on Ubuntu). Avoid declaring workstation hardware specifications; describe tunable resource settings and measured runtime metrics only. Start only needed services.
+- Docker Compose runs the stores in the `core` profile and the optional collector in `observability`. Training runs in a separate native Python environment. Start only needed services and use measured runtime metrics rather than workstation specifications.
 - Configuration via `.env.example` with no real secrets. Restrict uploads, file paths, and subprocesses. Consequential actions require approval.
 - Don't log passwords, API keys, private document content, or unredacted PII. Provide configurable retention/deletion.
 - Use migration scripts, health endpoints, backups for registries, and graceful failure when Ollama is unavailable.

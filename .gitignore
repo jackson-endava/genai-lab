@@ -2,6 +2,14 @@
 .env
 .env.*
 !.env.example
+.netrc
+.npmrc
+.pypirc
+.ssh/
+*.key
+*.pem
+*.p12
+*.pfx
 .local/
 .venv/
 .venv-training/
